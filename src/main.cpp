@@ -24,13 +24,24 @@ static const IPAddress AP_IP(192, 168, 4, 1);
 static const char* const HOST_NAME = "soulbridge";  // http://soulbridge.local/ (mDNS) and http://soulbridge/ (DNS)
 
 EspNowRadio radio;
-Session* game = nullptr;
+// One Session per player on this board ("virtual devices", each with its own
+// sender id). Slot 0 is the board's main player: it hosts/joins rooms and owns
+// the channel. Slots 1..3 are extra phones seated in the same room.
+static const unsigned MaxSlots = 4;
+Session* sessions[MaxSlots] = {};
+Session* game = nullptr;   // the session a command/state build applies to
+unsigned curSlot = 0;      // its slot
+unsigned serialSlot = 0;   // slot the serial console acts as
+void use(unsigned k) { curSlot = k; game = sessions[k]; }
 AsyncWebServer server(80);
 AsyncWebSocket ws("/ws");
 DNSServer dns;
 Preferences prefs;
 char playerName[16] = "Phone";
 char deckName[28] = "";
+char slotName[MaxSlots][16] = {}, slotDeck[MaxSlots][28] = {}, slotToken[MaxSlots][24] = {};  // slots 1..3
+char* nameOf(unsigned k) { return k ? slotName[k] : playerName; }
+char* deckOf(unsigned k) { return k ? slotDeck[k] : deckName; }
 bool coupleCommander = true;  // commander damage also lowers life (Soul Dial default)
 
 // ---------------------------------------------------------------- web inbox
@@ -38,11 +49,31 @@ struct Inbox { uint32_t client; uint8_t kind; char text[96]; };  // kind 0 conne
 QueueHandle_t inbox;
 static const unsigned MaxClients = 8;
 uint32_t clients[MaxClients] = {};   // connected ws ids, oldest first
-uint32_t controller = 0;             // ws id allowed to act as the player; 0 = none
+uint32_t slotClient[MaxSlots] = {};  // ws id acting as each slot's player; 0 = none
+#define controller slotClient[0]
+struct ClientInfo { uint32_t id; char token[24]; } clientInfo[MaxClients] = {};
+ClientInfo* infoOf(uint32_t id) { for (auto& c : clientInfo) if (c.id == id) return &c; return nullptr; }
+int slotOfClient(uint32_t id) { for (unsigned k = 0; k < MaxSlots; ++k) if (slotClient[k] == id) return int(k); return -1; }
 // The player's browser keeps a random token (localStorage) and sends it in
 // "hello TOKEN": a phone that slept and reconnects reclaims the player role
 // even before its old socket times out. Kept in NVS across reboots.
 char controllerToken[24] = "";
+char* tokenOf(unsigned k) { return k ? slotToken[k] : controllerToken; }
+void saveSlot(unsigned k) {
+  if (!k) { prefs.putString("ctl", controllerToken); return; }
+  char key[8]; snprintf(key, sizeof key, "tok%u", k); prefs.putString(key, slotToken[k]);
+  snprintf(key, sizeof key, "nm%u", k); prefs.putString(key, slotName[k]);
+  snprintf(key, sizeof key, "dk%u", k); prefs.putString(key, slotDeck[k]);
+}
+void loadSlots() {
+  for (unsigned k = 1; k < MaxSlots; ++k) {
+    char key[8];
+    snprintf(key, sizeof key, "tok%u", k); if (prefs.isKey(key)) snprintf(slotToken[k], 24, "%s", prefs.getString(key, "").c_str());
+    snprintf(key, sizeof key, "nm%u", k); if (prefs.isKey(key)) snprintf(slotName[k], 16, "%s", prefs.getString(key, "").c_str());
+    snprintf(key, sizeof key, "dk%u", k); if (prefs.isKey(key)) snprintf(slotDeck[k], 28, "%s", prefs.getString(key, "").c_str());
+    if (!slotName[k][0]) snprintf(slotName[k], 16, "Player %u", k + 1);
+  }
+}
 
 // --------------------------------------------------------- deferred actions
 // Channel moves drop AP stations, so the UI gets a notice first and the move
@@ -57,7 +88,7 @@ struct Seen { bool used = false; uint16_t code = 0; uint32_t sender = 0; uint8_t
 static const uint32_t SeenKeepMs = 90000;
 // A join waits for a fresh beacon on the room's channel, then joins pinned to it.
 struct JoinWait { bool on = false, moved = false; uint16_t code = 0; uint32_t sender = 0, since = 0, until = 0; } jw;
-char lastState[4096];
+char lastState[MaxSlots][4096];
 char note[96] = "";  // last notable event, shown in the UI
 
 // ------------------------------------------------------------------ helpers
@@ -79,7 +110,8 @@ size_t jstr(char* out, size_t cap, const char* s, size_t max = 32) {
 }
 
 void sendRole(uint32_t id) {
-  char b[48]; snprintf(b, sizeof b, "{\"t\":\"role\",\"ctl\":%s}", id == controller ? "true" : "false");
+  const int k = slotOfClient(id); char b[64];
+  snprintf(b, sizeof b, "{\"t\":\"role\",\"ctl\":%s,\"slot\":%d}", k >= 0 ? "true" : "false", k);
   ws.text(id, b);
 }
 void sendRoles() { for (auto id : clients) if (id) sendRole(id); }
@@ -142,22 +174,24 @@ void schedule(Action a, uint8_t targetCh, unsigned x = 0, unsigned y = 0, unsign
 // ------------------------------------------------------------- resume ticket
 // A joined seat survives a reboot/reflash: the ticket (room, seat, host MAC,
 // channel) is kept in NVS and restored at boot. Leaving clears it.
-uint8_t savedTicket[SoulDialProtocol::ResumeSize] = {};
-void forgetResume() { memset(savedTicket, 0, sizeof savedTicket); prefs.remove("resume"); }
+uint8_t savedTicket[MaxSlots][SoulDialProtocol::ResumeSize] = {};
+void resumeKey(char* key, unsigned k) { if (k) snprintf(key, 10, "resume%u", k); else snprintf(key, 10, "resume"); }
+void forgetResume() { char key[10]; resumeKey(key, curSlot); memset(savedTicket[curSlot], 0, sizeof savedTicket[0]); prefs.remove(key); }
 void saveResume() {
-  SoulDialProtocol::ResumeTicket t; uint8_t b[SoulDialProtocol::ResumeSize];
-  if (!radio.ticket(*game, t) || !SoulDialProtocol::encodeResume(t, b) || !memcmp(b, savedTicket, sizeof b)) return;
-  memcpy(savedTicket, b, sizeof b); prefs.putBytes("resume", b, sizeof b);
-  logf("resume: saved seat %u of %04X", t.seat + 1, t.key);
+  SoulDialProtocol::ResumeTicket t; uint8_t b[SoulDialProtocol::ResumeSize]; char key[10]; resumeKey(key, curSlot);
+  if (!radio.ticket(*game, t) || !SoulDialProtocol::encodeResume(t, b) || !memcmp(b, savedTicket[curSlot], sizeof b)) return;
+  memcpy(savedTicket[curSlot], b, sizeof b); prefs.putBytes(key, b, sizeof b);
+  logf("resume: slot %u saved seat %u of %04X", curSlot, t.seat + 1, t.key);
 }
 void restoreResume() {
-  uint8_t b[SoulDialProtocol::ResumeSize]; SoulDialProtocol::ResumeTicket t;
-  if (!prefs.isKey("resume") || prefs.getBytesLength("resume") != sizeof b || prefs.getBytes("resume", b, sizeof b) != sizeof b) return;
-  if (!SoulDialProtocol::decodeResume(b, sizeof b, t) || t.self != radio.deviceId()) { forgetResume(); return; }
-  if (t.channel != radio.channel()) applyChannel(t.channel);
+  uint8_t b[SoulDialProtocol::ResumeSize]; SoulDialProtocol::ResumeTicket t; char key[10]; resumeKey(key, curSlot);
+  if (!prefs.isKey(key) || prefs.getBytesLength(key) != sizeof b || prefs.getBytes(key, b, sizeof b) != sizeof b) return;
+  if (!SoulDialProtocol::decodeResume(b, sizeof b, t) || t.self != radio.deviceId(curSlot)) { forgetResume(); return; }
+  if (t.channel != radio.channel()) { if (curSlot) return; applyChannel(t.channel); }
   const bool ok = radio.restore(*game, t, millis());
-  memcpy(savedTicket, b, sizeof b);
-  char m[96]; snprintf(m, sizeof m, ok ? "Resuming seat %u in %04X..." : "Could not resume %04X.", t.seat + 1, t.key); setNote(m);
+  memcpy(savedTicket[curSlot], b, sizeof b);
+  char m[96]; snprintf(m, sizeof m, ok ? "Resuming seat %u in %04X..." : "Could not resume %04X.", t.seat + 1, t.key);
+  if (curSlot) logf("slot %u: %s", curSlot, m); else setNote(m);
 }
 
 // ---------------------------------------------------------------- name book
@@ -273,16 +307,28 @@ unsigned cleanLabel(char* out, const char* in, unsigned max) {
   out[k] = 0; return k;
 }
 void setDeck(const char* in) {
-  cleanLabel(deckName, in, 27); prefs.putString("deck", deckName); game->labels(playerName, deckName);
+  cleanLabel(deckOf(curSlot), in, 27);
+  if (curSlot) saveSlot(curSlot); else prefs.putString("deck", deckName);
+  game->labels(nameOf(curSlot), deckOf(curSlot));
 }
 bool setName(const char* in) {
-  char n[16]; unsigned k = 0;
-  while (*in == ' ') ++in;
-  for (; *in && k < 15; ++in) if ((uint8_t)*in >= 32 && (uint8_t)*in < 127 && *in != '"' && *in != '\\') n[k++] = *in;
-  while (k && n[k - 1] == ' ') --k;
-  n[k] = 0; if (!k) return false;
-  memcpy(playerName, n, k + 1); prefs.putString("name", playerName); game->labels(playerName, deckName);
+  char n[16]; if (!cleanLabel(n, in, 15)) return false;
+  memcpy(nameOf(curSlot), n, 16);
+  if (curSlot) saveSlot(curSlot); else prefs.putString("name", playerName);
+  game->labels(nameOf(curSlot), deckOf(curSlot));
   return true;
+}
+// Seat an extra phone (slot k) in the room slot 0 is in, as its own device.
+bool lobbyOfRoom(unsigned& index) {
+  const auto& st = sessions[0]->state;
+  for (unsigned i = 0; i < 8; ++i) { const auto& l = radio.lobbies[i];
+    if (l.used && l.announcement.sessionKey == st.key && l.announcement.senderId == st.host) { index = i; return true; } }
+  return false;
+}
+void leaveExtras(uint32_t now) {
+  for (unsigned k = 1; k < MaxSlots; ++k) if (sessions[k]->active() || sessions[k]->state.phase == SoulDialProtocol::Client::Lost) {
+    const unsigned keep = curSlot; use(k); game->leave(now); forgetResume(); use(keep);
+  }
 }
 
 Result execute(const char* line) {
@@ -292,8 +338,10 @@ Result execute(const char* line) {
   unsigned a = 0, b = 0, c = 0; int d = 0;
   auto is = [&](const char* w) { return !strcmp(verb, w); };
 
-  if (is("name")) return setName(args) ? res(true, "Name set to %s.", playerName) : res(false, "Enter a name (letters, up to 15).");
-  if (is("deck")) { setDeck(args); return res(true, deckName[0] ? "Deck set to %s." : "Deck cleared.", deckName); }
+  if (is("name")) return setName(args) ? res(true, "Name set to %s.", nameOf(curSlot)) : res(false, "Enter a name (letters, up to 15).");
+  if (is("deck")) { setDeck(args); return res(true, deckOf(curSlot)[0] ? "Deck set to %s." : "Deck cleared.", deckOf(curSlot)); }
+  if (curSlot && (is("scan") || is("tune") || is("h") || is("host") || is("j") || is("join") || is("J") || is("couple") || is("book") || is("label")))
+    return res(false, "Only the board's main player can do that.");
   if (is("couple")) {
     if (sscanf(args, "%u", &a) != 1) return res(false, "couple 0|1");
     coupleCommander = a; prefs.putBool("couple", coupleCommander);
@@ -332,7 +380,11 @@ Result execute(const char* line) {
     memcpy(st.seatNames[a], nm, sizeof nm); st.nameHeard[a] = true; forcePush = true;
     return res(true, "Seat %u label: %s", a + 1, nm[0] ? nm : "(empty)");
   }
-  if (is("json")) { Serial.println(lastState); return res(true, "ok"); }
+  if (is("json")) { Serial.println(lastState[curSlot]); return res(true, "ok"); }
+  if (is("slot")) {  // slot K: following serial commands act as slot K's player (serial debugging)
+    if (sscanf(args, "%u", &a) != 1 || a >= MaxSlots) return res(false, "slot 0-3");
+    serialSlot = a; return res(true, "Serial now acts as slot %u.", a);
+  }
   if (is("status")) { printStatus(); return res(true, "ok"); }
   if (is("l") || is("rooms")) { printRooms(); forcePush = true; return res(true, "Rooms refreshed."); }
   if (is("scan")) {
@@ -352,12 +404,14 @@ Result execute(const char* line) {
     if (got < 2 || !a || a > 0xffff || b < 2 || b > 4 || (c != 20 && c != 30 && c != 40)) return res(false, "Use a 4-hex code, 2-4 seats, life 20/30/40.");
     if (game->active()) return res(false, "Leave the current room first.");
     if (radio.codeSeen(a, now)) return res(false, "Code %04X is in use nearby. Pick another.", a);
+    leaveExtras(now);
     schedule(DoHost, 1, a, b, c, "Hosting needs channel 1.");
     return res(true, "Hosting %04X.", a);
   }
   if (is("j") || is("join") || is("J")) {
     // join CODE (hex, web UI) | j INDEX | J INDEX CH (forced channel)
     if (game->active()) return res(false, "Leave the current room first.");
+    leaveExtras(now);
     if (scanning || pending.action || jw.on) return res(false, "Busy.");
     const Seen* target = nullptr; unsigned ch = 0;
     if (is("join")) {
@@ -382,7 +436,10 @@ Result execute(const char* line) {
     if (sscanf(args, "%u %d", &a, &d) != 2 || !d || d < -99 || d > 99) return res(false, "life SEAT DELTA");
     return game->adjustSeat(a, d, now) ? res(true, "Seat %u %+d sent.", a + 1, d) : res(false, SYNC_HINT);
   }
-  if (is("q") || is("leave")) { game->leave(now); forgetResume(); return res(true, "Left the room."); }
+  if (is("q") || is("leave")) {
+    if (!curSlot) leaveExtras(now);
+    game->leave(now); forgetResume(); return res(true, curSlot ? "Left your seat." : "Left the room.");
+  }
   if (is("s") || is("start")) return game->start(now) ? res(true, "Game starting.") : res(false, "Only the host can start, once seats are claimed.");
   if (is("p") || is("pass")) return game->pass(now) ? res(true, "Turn passed.") : res(false, "Not your turn (or turn not synced).");
   if (is("+")) return game->adjust(Life, 1, now) ? res(true, "+1") : res(false, SYNC_HINT);
@@ -421,7 +478,7 @@ void runJoinWait(uint32_t now) {
     const uint8_t ch = radio.channel();
     for (auto& r : l.rssi) r = -128; l.rssi[ch] = 0; l.channel = ch;
     jw.on = false;
-    const bool ok = radio.join(*game, i, now);
+    const bool ok = radio.join(*sessions[0], i, now);
     char m[96]; snprintf(m, sizeof m, ok ? "Joining %04X on channel %u..." : "Join %04X failed (channel %u).", jw.code, ch); setNote(m);
     forcePush = true; return;
   }
@@ -442,7 +499,7 @@ void runPending(uint32_t now) {
     }
     case DoHost: {
       if (radio.channel() != 1) applyChannel(1);
-      const bool ok = radio.host(*game, p.b, uint16_t(p.a), int(p.c), true, now);
+      const bool ok = radio.host(*sessions[0], p.b, uint16_t(p.a), int(p.c), true, now);
       char m[96]; snprintf(m, sizeof m, ok ? "Hosting %04X, %u seats." : "Host %04X failed.", p.a, p.b); setNote(m);
       break;
     }
@@ -470,11 +527,14 @@ size_t buildState(char* out, size_t cap) {
   const auto& s = game->state; const bool coord = game->isCoordinator(); const bool act = game->active();
   size_t n = 0; char tmp[64];
 #define PUT(...) do { int w = snprintf(out + n, n < cap ? cap - n : 0, __VA_ARGS__); if (w > 0) n += size_t(w); } while (0)
-  jstr(tmp, sizeof tmp, playerName, 15);
-  PUT("{\"t\":\"s\",\"ch\":%u,\"name\":%s,\"mode\":\"%s\",\"coord\":%d,\"busy\":%d,\"scan\":%d,", radio.channel(), tmp, modeName(),
+  jstr(tmp, sizeof tmp, nameOf(curSlot), 15);
+  PUT("{\"t\":\"s\",\"slot\":%u,", curSlot);
+  PUT("\"ch\":%u,\"name\":%s,\"mode\":\"%s\",\"coord\":%d,\"busy\":%d,\"scan\":%d,", radio.channel(), tmp, modeName(),
       coord, pending.action != None || jw.on, scanning);
   jstr(tmp, sizeof tmp, note, 90); PUT("\"note\":%s,", tmp);
-  jstr(tmp, sizeof tmp, deckName, 27); PUT("\"deck\":%s,\"couple\":%d,", tmp, coupleCommander);
+  jstr(tmp, sizeof tmp, deckOf(curSlot), 27); PUT("\"deck\":%s,\"couple\":%d,", tmp, coupleCommander);
+  { unsigned freeSlots = 0; for (unsigned k = 1; k < MaxSlots; ++k) freeSlots += !slotToken[k][0] && !sessions[k]->active();
+    PUT("\"extra\":%d,", sessions[0]->state.phase == SoulDialProtocol::Client::Joined && freeSlots > 0); }
   if (act || s.phase == SoulDialProtocol::Client::Lost) {
     PUT("\"code\":\"%04X\",\"seats\":%u,\"started\":%d,\"sel\":%d,\"claiming\":%d,\"recovering\":%d,\"turnOn\":%d,\"turnKnown\":%d,"
         "\"active\":%u,\"canPass\":%d,\"turns\":%lu,\"rej\":%u,\"conflict\":%d,\"life0\":%d,",
@@ -513,17 +573,23 @@ size_t buildState(char* out, size_t cap) {
 #undef PUT
   return n;
 }
+// Each slot gets its own view (its seat, name, turn); viewers see slot 0's.
 void pushState() {
-  static char buf[sizeof lastState];
-  const size_t n = buildState(buf, sizeof buf);
-  if (n >= sizeof buf) { logf("state JSON overflow"); return; }
-  static uint32_t clockAt = 0; const uint32_t now = millis();
-  if (!forcePush && !strcmp(buf, lastState) && now - clockAt < 10000) return;
-  memcpy(lastState, buf, n + 1); forcePush = false; clockAt = now;
-  // The game clock is appended after the comparison; the page ticks it locally.
-  if (n < 12 || n + 24 >= sizeof buf) return;
-  snprintf(buf + n - 1, sizeof buf - n + 1, ",\"clk\":%lu}", (unsigned long)game->elapsed(now));
-  if (ws.count()) ws.textAll(buf);
+  static char buf[4096]; static uint32_t clockAt[MaxSlots] = {}; const uint32_t now = millis();
+  const bool force = forcePush; forcePush = false;
+  for (unsigned k = 0; k < MaxSlots; ++k) {
+    bool any = !k; for (auto id : clients) if (id && slotOfClient(id) == int(k)) any = true;
+    if (!any) continue;
+    use(k); const size_t n = buildState(buf, sizeof buf);
+    if (n >= sizeof buf) { logf("state JSON overflow"); continue; }
+    if (!force && !strcmp(buf, lastState[k]) && now - clockAt[k] < 10000) continue;
+    memcpy(lastState[k], buf, n + 1); clockAt[k] = now;
+    // The game clock is appended after the comparison; the page ticks it locally.
+    if (n < 12 || n + 24 >= sizeof buf) continue;
+    snprintf(buf + n - 1, sizeof buf - n + 1, ",\"clk\":%lu}", (unsigned long)game->elapsed(now));
+    for (auto id : clients) { if (!id) continue; const int s2 = slotOfClient(id); if (s2 == int(k) || (!k && s2 < 0)) ws.text(id, buf); }
+  }
+  use(0);
 }
 
 // --------------------------------------------------------------- web setup
@@ -566,38 +632,64 @@ void handleInbox() {
   while (xQueueReceive(inbox, &m, 0) == pdTRUE) {
     if (m.kind == 0) {
       for (auto& id : clients) if (!id) { id = m.client; break; }
+      for (auto& c : clientInfo) if (!c.id) { c.id = m.client; c.token[0] = 0; break; }
       logf("ws: client %lu connected", (unsigned long)m.client);
       sendRole(m.client); forcePush = true;  // role is settled by its hello
     } else if (m.kind == 1) {
       for (auto& id : clients) if (id == m.client) id = 0;
+      if (auto* c = infoOf(m.client)) *c = ClientInfo{};
       logf("ws: client %lu left", (unsigned long)m.client);
-      if (controller == m.client) {
-        // Keep the token: the player's phone reclaims the role when it wakes.
-        // Without a token (older page), hand control to the oldest viewer.
-        controller = 0; if (!controllerToken[0]) for (auto id : clients) if (id) { controller = id; break; }
-        sendRoles();
+      // Keep slot tokens: a sleeping phone reclaims its seat when it wakes.
+      // Without a token (older page), hand slot 0 to the oldest viewer.
+      for (unsigned k = 0; k < MaxSlots; ++k) if (slotClient[k] == m.client) {
+        slotClient[k] = 0;
+        if (!k && !controllerToken[0]) for (auto id : clients) if (id && slotOfClient(id) < 0) { controller = id; break; }
       }
+      sendRoles();
     } else {
       char tok[24] = ""; const bool hello = !strncmp(m.text, "hello", 5) && (m.text[5] == 0 || m.text[5] == ' ');
       const bool take = !strncmp(m.text, "takeover", 8) && (m.text[8] == 0 || m.text[8] == ' ');
-      if (hello || take) { const char* t = m.text + (hello ? 5 : 8); while (*t == ' ') ++t; cleanLabel(tok, t, sizeof tok - 1); }
-      if (take) {
-        controller = m.client; if (tok[0]) { memcpy(controllerToken, tok, sizeof tok); prefs.putString("ctl", controllerToken); }
-        sendRoles(); reply(m.client, true, "takeover", "You are the player now."); continue;
+      if (hello || take) { const char* t = m.text + (hello ? 5 : 8); while (*t == ' ') ++t; cleanLabel(tok, t, sizeof tok - 1);
+        if (auto* c = infoOf(m.client)) memcpy(c->token, tok, sizeof tok); }
+      if (take) {  // become the board's main player (slot 0)
+        for (unsigned k = 0; k < MaxSlots; ++k) if (slotClient[k] == m.client) slotClient[k] = 0;
+        controller = m.client; if (tok[0]) { memcpy(controllerToken, tok, sizeof tok); saveSlot(0); }
+        sendRoles(); reply(m.client, true, "takeover", "You are the main player now."); forcePush = true; continue;
       }
       if (hello) {
-        if (tok[0] && !strcmp(tok, controllerToken)) controller = m.client;          // the player is back
-        else if (!controller && (!controllerToken[0] || !tok[0])) {                  // first browser becomes the player
-          controller = m.client; if (tok[0]) { memcpy(controllerToken, tok, sizeof tok); prefs.putString("ctl", controllerToken); }
-        } else if (!controller && tok[0] && controllerToken[0]) {
-          // The player's browser is away; another browser joins as viewer and may take over.
+        bool bound = false;
+        for (unsigned k = 0; k < MaxSlots && tok[0]; ++k) if (!strcmp(tok, tokenOf(k))) { slotClient[k] = m.client; bound = true; }  // seat is back
+        if (!bound && !controller && (!controllerToken[0] || !tok[0])) {   // first browser becomes the main player
+          controller = m.client; if (tok[0]) { memcpy(controllerToken, tok, sizeof tok); saveSlot(0); }
         }
-        logf("ws: client %lu is %s", (unsigned long)m.client, controller == m.client ? "the player" : "view only");
+        const int k = slotOfClient(m.client);
+        logf("ws: client %lu is %s %d", (unsigned long)m.client, k >= 0 ? "player slot" : "view only", k);
         sendRoles(); forcePush = true; continue;
       }
-      if (m.client != controller) { reply(m.client, false, m.text, "View only: another browser is the player."); continue; }
-      logf("ws> %s", m.text);
-      const Result r = execute(m.text);
+      if (!strcmp(m.text, "joinplayer")) {  // a viewer becomes an extra player in this room
+        auto* ci = infoOf(m.client); unsigned idx = 0; int free = -1;
+        for (unsigned k = 1; k < MaxSlots && free < 0; ++k) if (!slotToken[k][0] && !sessions[k]->active()) free = int(k);
+        if (slotOfClient(m.client) >= 0) { reply(m.client, false, m.text, "You are already a player."); continue; }
+        if (!ci || !ci->token[0]) { reply(m.client, false, m.text, "Reload the page and try again."); continue; }
+        if (sessions[0]->state.phase != SoulDialProtocol::Client::Joined) { reply(m.client, false, m.text, "The main player must be in a room first."); continue; }
+        if (free < 0) { reply(m.client, false, m.text, "No free player slot on this board."); continue; }
+        if (!lobbyOfRoom(idx)) { reply(m.client, false, m.text, "Room not heard yet. Try again in a few seconds."); continue; }
+        const unsigned k = unsigned(free);
+        memcpy(slotToken[k], ci->token, 24); snprintf(slotName[k], 16, "Player %u", k + 1); slotDeck[k][0] = 0; saveSlot(k);
+        sessions[k]->labels(slotName[k], slotDeck[k]);
+        const bool ok = radio.joinSame(*sessions[k], idx, millis());
+        if (ok) slotClient[k] = m.client; else { slotToken[k][0] = 0; saveSlot(k); }
+        logf("slot %u: %s", k, ok ? "joining the room as another player" : "join failed");
+        sendRoles(); reply(m.client, ok, m.text, ok ? "Joining as another player: claim a seat." : "Could not join."); forcePush = true; continue;
+      }
+      const int k = slotOfClient(m.client);
+      if (k < 0) { reply(m.client, false, m.text, "View only: tap \"Join as a player\" or \"Take over\"."); continue; }
+      logf("ws[%d]> %s", k, m.text);
+      use(unsigned(k)); const Result r = execute(m.text);
+      if (k && !sessions[k]->active()) {  // an extra player who left frees the slot
+        slotToken[k][0] = 0; saveSlot(k); slotClient[k] = 0; sendRoles();
+      }
+      use(0);
       reply(m.client, r.ok, m.text, r.msg); forcePush = true;
     }
   }
@@ -624,12 +716,18 @@ void setup() {
   if (!startAp(1)) Serial.println("softAP failed");
   if (!radio.begin(1, true)) { Serial.println("Radio failed."); return; }
   radio.hopping = false;
-  static Session session(radio.deviceId(), EspNowRadio::send, &radio); game = &session;
-  game->labels(playerName, deckName);
+  radio.loopback = true;  // our sessions hear each other (we may host a room our other phones join)
+  loadSlots();
+  static Session s0(radio.deviceId(0), EspNowRadio::send, &radio), s1(radio.deviceId(1), EspNowRadio::send, &radio),
+                 s2(radio.deviceId(2), EspNowRadio::send, &radio), s3(radio.deviceId(3), EspNowRadio::send, &radio);
+  sessions[0] = &s0; sessions[1] = &s1; sessions[2] = &s2; sessions[3] = &s3;
+  for (unsigned k = 0; k < MaxSlots; ++k) sessions[k]->labels(nameOf(k), deckOf(k));
+  use(0);
 
   loadBook(); loadRoomLabels();
   if (prefs.isKey("ctl")) snprintf(controllerToken, sizeof controllerToken, "%s", prefs.getString("ctl", "").c_str());
-  restoreResume();
+  for (unsigned k = 0; k < MaxSlots; ++k) { use(k); restoreResume(); }
+  use(0);
   dns.setErrorReplyCode(DNSReplyCode::NoError);
   dns.start(53, "*", AP_IP);
 
@@ -657,7 +755,7 @@ void setup() {
 void loop() {
   if (!game) { delay(10); return; }
   const uint32_t now = millis();
-  radio.poll(*game, now);
+  radio.poll(sessions, MaxSlots, now);
   dns.processNextRequest();
   handleInbox();
   runPending(now);
@@ -675,13 +773,19 @@ void loop() {
   }
   while (Serial.available()) {
     char ch = Serial.read(); if (ch == '\r') continue;
-    if (ch == '\n') { command[used] = 0; if (used) { const Result r = execute(command); Serial.println(r.msg); } used = 0; }
+    if (ch == '\n') { command[used] = 0; if (used) { use(serialSlot); const Result r = execute(command); use(0); Serial.println(r.msg); } used = 0; }
     else if (used < sizeof command - 1) command[used++] = ch;
   }
   static uint32_t pushedAt = 0, shownAt = 0, cleanAt = 0, lastPhase = 255;
   if (game->state.phase != lastPhase) { lastPhase = game->state.phase; logf("phase -> %s", modeName()); forcePush = true; }
   if (now - pushedAt >= 150) { pushedAt = now; pushState(); }
-  if (now - cleanAt >= 1000) { cleanAt = now; ws.cleanupClients(); tendNames(now); }
-  if (now - shownAt >= 5000) { shownAt = now; printStatus(); if (game->active()) saveResume(); }
+  if (now - cleanAt >= 1000) { cleanAt = now; ws.cleanupClients(); tendNames(now);
+    // An extra player's slot is freed once its session is idle (left, or the room ended).
+    for (unsigned k = 1; k < MaxSlots; ++k) if (slotToken[k][0] && sessions[k]->state.phase == SoulDialProtocol::Client::Discover) {
+      slotToken[k][0] = 0; saveSlot(k); slotClient[k] = 0; sendRoles(); forcePush = true; logf("slot %u: freed", k);
+    }
+  }
+  if (now - shownAt >= 5000) { shownAt = now; printStatus();
+    for (unsigned k = 0; k < MaxSlots; ++k) { use(k); if (game->active()) saveResume(); } use(0); }
   delay(1);
 }
