@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<title>SoulBridge</title>
+<link rel="icon" href="data:,">
+<style>
+:root{--bg:#101215;--card:#1b1f24;--card2:#242a31;--card3:#2e353d;--fg:#eef1f4;--mut:#9aa4ae;--acc:#5aa9ff;--ok:#3ccf8e;--warn:#ffb648;--bad:#ff6170;--turn:#ffd24a;--r:14px;
+--mW:#f4ecd0;--mU:#4d8fe0;--mB:#7a6a86;--mR:#e0553f;--mG:#3e9d5a;--mC:#a8a29a}
+@media (prefers-color-scheme:light){:root{--bg:#f2f4f7;--card:#fff;--card2:#e8ecf1;--card3:#dce2e9;--fg:#14181c;--mut:#5d6873;--acc:#1f6fd6;--turn:#c98b00;--mB:#4b3f55}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.35 -apple-system,system-ui,Segoe UI,Roboto,sans-serif}
+body{padding:12px 14px calc(24px + env(safe-area-inset-bottom))}
+body.sheet-open{overflow:hidden}
+header{display:flex;align-items:center;gap:8px;margin-bottom:12px}
+h1{font-size:20px;margin:0;flex:1}
+h2{font-size:15px;margin:0 0 10px;color:var(--mut);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+h3{font-size:13px;margin:16px 0 8px;color:var(--mut);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--bad)}.dot.on{background:var(--ok)}
+.pill{font-size:12px;padding:3px 9px;border-radius:99px;background:var(--card2);color:var(--mut);white-space:nowrap}
+.pill.ctl{background:var(--ok);color:#06140d}
+section{background:var(--card);border-radius:var(--r);padding:14px;margin-bottom:12px}
+button{font:inherit;font-weight:600;border:0;border-radius:12px;min-height:52px;padding:0 16px;background:var(--card2);color:var(--fg);touch-action:manipulation}
+button.pri{background:var(--acc);color:#fff}button.bad{background:var(--bad);color:#fff}
+button:disabled{opacity:.35}
+button:active:not(:disabled){filter:brightness(1.25)}
+input,select{font:inherit;font-size:18px;min-height:52px;border-radius:12px;border:1px solid var(--card2);background:var(--bg);color:var(--fg);padding:0 12px;width:100%}
+.row{display:flex;gap:8px;align-items:center}.row>*{flex:1}.row>.fit{flex:0 0 auto}
+.rooms{display:flex;flex-direction:column;gap:8px}
+.room{display:flex;align-items:center;gap:10px;background:var(--card2);border-radius:12px;padding:8px 8px 8px 14px}
+.room b{font-size:22px;font-family:ui-monospace,Menlo,monospace;letter-spacing:.05em}
+.room .meta{flex:1;color:var(--mut);font-size:14px}
+.empty{color:var(--mut);padding:8px 0}
+.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:-2px 0 12px}
+.chip{display:flex;align-items:center;gap:6px;background:var(--card2);border-radius:12px;padding:0 4px 0 12px;min-height:48px;font-weight:600}
+.chip button{min-height:40px;min-width:44px;padding:0;background:var(--card3)}
+.chip .v{min-width:26px;text-align:center;font-variant-numeric:tabular-nums}
+.clock{font-variant-numeric:tabular-nums;padding:0 12px}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.seat{min-width:0;position:relative;background:var(--card2);border-radius:var(--r);padding:12px;min-height:132px;border:3px solid transparent;text-align:left;display:flex;flex-direction:column;cursor:pointer}
+.seat.turn{box-shadow:0 0 0 3px var(--turn) inset}
+.seat.out{opacity:.55}
+.seat .nm{font-weight:700;font-size:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.seat .sub{font-size:12px;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.seat .life{font-size:46px;font-weight:800;line-height:1.1;margin-top:auto;font-variant-numeric:tabular-nums}
+.seat .tags,.badges{display:flex;gap:4px;min-height:20px;flex-wrap:wrap}
+.seat .tags{margin-bottom:4px}
+.tag{font-size:11px;padding:2px 7px;border-radius:99px;background:var(--bg);color:var(--mut);white-space:nowrap}
+.tag.me{background:var(--acc);color:#fff}.tag.t{background:var(--turn);color:#211800}.tag.out{background:var(--bad);color:#fff}
+.tag.psn{background:#2f8f46;color:#fff}.tag.cmd{background:#8a5cd6;color:#fff}
+.seat button{margin-top:8px;min-height:44px}
+.pad{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:8px}
+.pad button{min-height:64px;font-size:22px}
+.hint{color:var(--mut);font-size:13px;margin-top:8px}
+.actions{display:flex;gap:8px;margin-top:12px}.actions button{flex:1}
+.switch{display:flex;align-items:center;gap:12px;min-height:52px;cursor:pointer}
+.switch span{flex:1}
+.switch input{width:52px;height:30px;min-height:0;appearance:none;-webkit-appearance:none;background:var(--card3);border-radius:99px;position:relative;border:0;padding:0;flex:0 0 auto;cursor:pointer}
+.switch input::after{content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:left .15s}
+.switch input:checked{background:var(--ok)}.switch input:checked::after{left:25px}
+.switch input:disabled{opacity:.4}
+/* detail sheet */
+#sheetBack{position:fixed;inset:0;background:#0009;display:none;z-index:5}
+#sheet{position:fixed;left:0;right:0;bottom:0;max-height:92vh;overflow:auto;background:var(--card);border-radius:18px 18px 0 0;padding:14px 14px calc(20px + env(safe-area-inset-bottom));z-index:6;transform:translateY(105%);transition:transform .2s}
+body.sheet-open #sheetBack{display:block}body.sheet-open #sheet{transform:none}
+.sh-head{display:flex;align-items:center;gap:10px}
+.sh-head .t{flex:1;min-width:0}
+.sh-head .t b{font-size:20px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sh-life{display:flex;align-items:center;justify-content:center;font-size:64px;font-weight:800;font-variant-numeric:tabular-nums;margin:6px 0 0}
+.ctr{display:flex;align-items:center;gap:8px;min-height:56px;border-top:1px solid var(--card2)}
+.ctr .lbl{flex:1;font-weight:600;min-width:0}
+.ctr .lbl small{display:block;font-weight:400;color:var(--mut);font-size:12px}
+.ctr .v{min-width:44px;text-align:center;font-size:24px;font-weight:800;font-variant-numeric:tabular-nums}
+.ctr button{min-width:56px;min-height:48px;padding:0;font-size:22px}
+.ctr.warn .v{color:var(--bad)}
+.mana{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.mana .m{background:var(--card2);border-radius:12px;padding:8px;display:flex;flex-direction:column;align-items:center;gap:6px}
+.mana .sym{width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:14px;color:#111;border:2px solid #0003}
+.mana .m .v{font-size:24px;font-weight:800;font-variant-numeric:tabular-nums}
+.mana .m .b{display:flex;gap:6px;width:100%}.mana .m .b button{flex:1;min-height:44px;padding:0;font-size:20px;background:var(--card3)}
+#toast{position:fixed;left:12px;right:12px;bottom:calc(14px + env(safe-area-inset-bottom));background:#000c;color:#fff;padding:12px 14px;border-radius:12px;font-size:15px;opacity:0;transition:opacity .25s;pointer-events:none;z-index:9}
+#toast.show{opacity:1}
+#link{position:sticky;top:0;z-index:4;background:var(--card2);color:var(--mut);border-radius:12px;padding:8px 12px;margin-bottom:10px;font-size:14px;text-align:center}
+#banner{display:none;background:var(--warn);color:#2a1a00;border-radius:12px;padding:12px;margin-bottom:12px;font-weight:600}
+.ro .act,.ro button.act{display:none!important}
+.hidden{display:none!important}
+</style>
+</head>
+<body>
+<header><span id="dot" class="dot"></span><h1>SoulBridge</h1><span id="ch" class="pill">ch –</span><span id="role" class="pill">…</span></header>
+<div id="link" class="hidden">Reconnecting…</div>
+<div id="banner"></div>
+<section id="viewer" class="hidden"><div class="row"><div>Another browser is the player. You are watching.</div><button class="fit" id="take">Take over</button></div></section>
+
+<div id="idle">
+<section><div class="row" style="margin-bottom:10px"><h2 style="margin:0">Rooms nearby</h2><button class="fit act" id="refresh">Refresh</button></div>
+<div id="rooms" class="rooms"></div>
+<button class="act" id="scan" style="width:100%;margin-top:10px">Scan all channels</button>
+<div class="hint">Soul Dial rooms are on channel 1. Scanning or joining another channel briefly drops this Wi-Fi.</div></section>
+<section class="act"><h2>Host a room</h2>
+<div class="row"><input id="code" maxlength="4" autocomplete="off" autocapitalize="characters" placeholder="CODE" style="font-family:ui-monospace,Menlo,monospace;letter-spacing:.1em">
+<select id="seatsN" class="fit" style="width:auto"><option value="2">2 seats</option><option value="3">3 seats</option><option value="4" selected>4 seats</option></select>
+<select id="lifeN" class="fit" style="width:auto"><option>20</option><option>30</option><option selected>40</option></select></div>
+<button class="pri" id="host" style="width:100%;margin-top:10px">Host</button></section>
+</div>
+
+<div id="room" class="hidden">
+<section><div class="row" style="margin-bottom:10px"><div><h2 style="margin:0">Room <span id="rcode"></span></h2><div id="rstate" class="hint" style="margin:2px 0 0"></div></div>
+<button class="fit act bad" id="leave">Leave</button></div>
+<div class="bar" id="gamebar"><div class="chip" id="stormChip">Storm <button class="act" data-storm="-1">−</button><span class="v" id="storm">0</span><button class="act" data-storm="1">+</button></div>
+<span class="pill clock" id="clock"></span></div>
+<div id="seats" class="grid"></div>
+<div class="hint" id="tapHint">Tap a player for counters, mana and commander damage.</div>
+<div id="lifeBox" class="act"><h3>Your life</h3>
+<div class="pad"><button data-me="-5">−5</button><button data-me="-1">−1</button><button data-me="1">+1</button><button data-me="5">+5</button></div></div>
+<div class="actions act"><button class="pri" id="pass">Pass turn</button><button class="pri" id="start">Start game</button></div>
+</section>
+</div>
+
+<div id="lost" class="hidden"><section><h2>Disconnected from room</h2><div id="lostMsg"></div>
+<button class="pri act" id="back" style="width:100%;margin-top:12px">Back to rooms</button></section></div>
+
+<section class="act" id="opts"><h2>You</h2>
+<div class="row"><input id="name" maxlength="15" autocomplete="off" autocapitalize="words" placeholder="Player name"><button class="fit pri" id="saveName">Save</button></div>
+<div class="row" style="margin-top:8px"><input id="deck" maxlength="27" autocomplete="off" placeholder="Deck / commander (optional)"><button class="fit" id="saveDeck">Save</button></div>
+<label class="switch" style="margin-top:6px"><span>Commander damage also lowers life</span><input type="checkbox" id="couple"></label>
+<label class="switch" id="turnRow"><span>Turn tracking</span><input type="checkbox" id="turnsOn"></label>
+</section>
+
+<div id="sheetBack"></div>
+<div id="sheet" role="dialog" aria-modal="true"></div>
+<div id="toast"></div>
+<script>
+const $=id=>document.getElementById(id);
+const MANA=[['W','White','--mW'],['U','Blue','--mU'],['B','Black','--mB'],['R','Red','--mR'],['G','Green','--mG'],['C','Colorless','--mC']];
+let ws,S=null,ctl=false,sheetSeat=null,dirty={},retry=500,tt,clk=null;
+function toast(m){const t=$('toast');t.textContent=m;t.classList.add('show');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('show'),2600)}
+function send(c){if(!ws||ws.readyState!==1){toast('Not connected');return}if(!ctl){toast('View only');return}ws.send(c)}
+// Player token: a phone that slept reclaims the player role on reconnect.
+function token(){let t='';try{t=localStorage.getItem('sbToken')||''}catch(_){}
+  if(!/^[A-Za-z0-9]{8,23}$/.test(t)){t=Array.from(crypto.getRandomValues(new Uint8Array(9)),b=>'abcdefghijkmnpqrstuvwxyzACDEFGHJKLMNPQRSTUVWXYZ23456789'[b%55]).join('');try{localStorage.setItem('sbToken',t)}catch(_){}}
+  return t}
+const TOKEN=token();
+let lastMsg=0,timer=null;
+function setLink(up){$('dot').classList.toggle('on',up);$('link').classList.toggle('hidden',up)}
+function connect(){
+  clearTimeout(timer);timer=null;
+  if(ws){ws.onclose=ws.onmessage=null;try{ws.close()}catch(_){}}
+  const sock=new WebSocket('ws://'+location.host+'/ws');ws=sock;setLink(false);
+  sock.onopen=()=>{lastMsg=Date.now();setLink(true);retry=500;$('banner').style.display='none';sock.send('hello '+TOKEN)};
+  sock.onclose=()=>{if(ws!==sock)return;setLink(false);timer=setTimeout(connect,retry);retry=Math.min(retry*2,5000)};
+  sock.onmessage=e=>{lastMsg=Date.now();let m;try{m=JSON.parse(e.data)}catch(_){return}
+    if(m.t==='s'){S=m;if(m.clk!==undefined)clk={ms:m.clk,at:Date.now()};render()}
+    else if(m.t==='role'){ctl=m.ctl;render()}
+    else if(m.t==='r'){toast(m.msg)}
+    else if(m.t==='move'){const b=$('banner');b.textContent=(m.ch?'Moving Wi-Fi to channel '+m.ch+'. ':'')+m.why+' Reconnect to SoulBridge if the page stops updating.';b.style.display='block'}};
+}
+// The firmware pushes at least every 10 s; a silent socket after sleep is dead.
+function wake(){retry=500;if(!ws||ws.readyState!==1||Date.now()-lastMsg>4000)connect()}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')wake()});
+window.addEventListener('pageshow',wake);window.addEventListener('online',wake);window.addEventListener('focus',wake);
+setInterval(()=>{if(ws&&ws.readyState===1&&Date.now()-lastMsg>15000)connect()},3000);
+function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+const FREE='00000000';
+// Unclaimed seats are still players (Soul Dial tracks them without a device) and are named like the Dial does.
+function seatName(i){const x=S.seat[i];return x.o===FREE?'Player '+(i+1):(x.n||'Player '+(i+1))}
+function playing(x){return S.started||x.o!==FREE}
+function maxCmd(x){return Math.max(0,...x.ca,...x.cb)}
+function isOut(x){return S.started&&(x.l<=0||x.p>=10||maxCmd(x)>=21)}
+function canEdit(){return S&&S.mode==='joined'&&S.started&&S.sel>=0&&!S.recovering&&ctl}
+function setVal(id,v){const el=$(id);if(document.activeElement!==el&&!dirty[id])el.value=v}
+function render(){
+  if(!S)return;
+  document.body.classList.toggle('ro',!ctl);
+  $('viewer').classList.toggle('hidden',ctl);
+  $('role').textContent=ctl?'Player':'View only';$('role').classList.toggle('ctl',ctl);
+  $('ch').textContent='ch '+S.ch+(S.scan?' · scanning':'');
+  setVal('name',S.name);setVal('deck',S.deck||'');
+  $('couple').checked=!!S.couple;
+  const inRoom=S.mode==='joining'||S.mode==='joined';
+  $('idle').classList.toggle('hidden',inRoom||S.mode==='lost');
+  $('room').classList.toggle('hidden',!inRoom);
+  $('lost').classList.toggle('hidden',S.mode!=='lost');
+  $('turnRow').classList.toggle('hidden',!(S.mode==='joined'&&S.started&&S.sel>=0));
+  $('turnsOn').checked=!!S.turnOn;
+  if(S.mode==='lost'){const r=S.rej?('The host refused the join (reason '+S.rej+'). The room may be full or already started.'):S.conflict?'Seat conflict while rejoining.':'Lost contact with the room host.';$('lostMsg').textContent=r}
+  if(!inRoom){closeSheet();renderRooms();return}
+  renderRoom();if(sheetSeat!==null)renderSheet();
+}
+function renderRooms(){
+  const el=$('rooms');const r=S.rooms||[];
+  const busy=S.busy||S.scan;
+  $('scan').disabled=busy;$('host').disabled=busy;
+  if(!r.length){el.innerHTML='<div class="empty">'+(S.scan?'Scanning…':S.busy?esc(S.note):'No rooms heard yet. Rooms appear here live.')+'</div>';return}
+  el.innerHTML=r.map(x=>'<div class="room"><b>'+x.code+'</b><div class="meta">'+x.seats+' seats · '+(x.game?'in game':'lobby')+(x.ch!==S.ch?' · ch '+x.ch:'')+(x.old?' · not heard lately':'')+'</div>'+
+    '<button class="pri act" data-join="'+x.code+'"'+(busy?' disabled':'')+'>Join</button></div>').join('')+(S.busy&&S.note?'<div class="hint">'+esc(S.note)+'</div>':'');
+}
+function fmtClock(ms){const s=Math.floor(ms/1000),h=Math.floor(s/3600),m=Math.floor(s/60)%60,ss=s%60;return (h?h+':'+String(m).padStart(2,'0'):m)+':'+String(ss).padStart(2,'0')}
+function tickClock(){const el=$('clock');if(!S||!S.started||!clk||!clk.ms){el.classList.add('hidden');return}el.classList.remove('hidden');el.textContent='⏱ '+fmtClock(clk.ms+Date.now()-clk.at)}
+function renderRoom(){
+  const joined=S.mode==='joined';
+  $('rcode').textContent=S.code;
+  let st=S.mode==='joining'?'Joining…':S.started?'In game':'Lobby — claim a seat';
+  if(S.coord)st+=ctl?' · you host':' · player hosts';if(S.recovering)st+=' · resyncing';
+  if(S.started&&S.turnOn&&S.turns)st+=' · turn '+S.turns;
+  $('rstate').textContent=st;
+  const seats=S.seat||[];
+  $('gamebar').classList.toggle('hidden',!S.started);
+  $('storm').textContent=S.storm>=0?S.storm:'…';
+  document.querySelectorAll('[data-storm]').forEach(b=>b.disabled=!canEdit()||S.storm<0||(b.dataset.storm<0&&S.storm<=0));
+  tickClock();
+  const turnSeat=S.started&&S.turnOn&&S.turnKnown?S.active:-1;
+  $('seats').innerHTML=seats.map((x,i)=>{
+    const free=x.o===FREE,open=!playing(x),out=isOut(x);
+    const nm=open?'Open seat':seatName(i);
+    const tags=(x.me?'<span class="tag me">'+(ctl?'you':'player')+'</span>':'')+(x.host?'<span class="tag">host'+(x.sh>1?' dial':'')+'</span>':(x.sh>1?'<span class="tag">shared dial</span>':''))+(free&&S.started?'<span class="tag">no device</span>':'')+(i===turnSeat?'<span class="tag t">turn</span>':'')+(out?'<span class="tag out">out</span>':'');
+    const canClaim=joined&&free&&S.sel<0&&S.claiming<0&&!S.started;
+    const mc=maxCmd(x);
+    const badges=!S.started?'':'<div class="badges">'+(x.p>0?'<span class="tag psn">☠ '+x.p+'</span>':'')+(mc>0?'<span class="tag cmd">⚔ '+mc+'</span>':'')+(x.e>0?'<span class="tag">⚡ '+x.e+'</span>':'')+(x.pc===2?'<span class="tag">partner</span>':'')+'</div>';
+    return '<div class="seat'+(i===turnSeat?' turn':'')+(out?' out':'')+'" data-seat="'+i+'">'+
+      '<div class="tags">'+tags+'</div><div class="nm">'+esc(nm)+'</div><div class="sub">'+(free?'Seat '+(i+1):esc(x.d||'Seat '+(i+1)))+'</div>'+
+      (open?(canClaim?'<button class="pri act" data-claim="'+i+'">Claim</button>':S.claiming===i?'<div class="sub" style="margin-top:auto">Claiming…</div>':''):
+        '<div class="life">'+(x.r||!S.started?x.l:'…')+'</div>'+badges)+'</div>'}).join('');
+  $('tapHint').classList.toggle('hidden',!S.started);
+  $('lifeBox').classList.toggle('hidden',!S.started||S.sel<0);
+  document.querySelectorAll('[data-me]').forEach(b=>b.disabled=!canEdit());
+  $('pass').classList.toggle('hidden',!S.started||!S.turnOn);$('pass').disabled=!S.canPass;
+  $('pass').textContent=S.canPass&&seats[S.active]&&S.active!==S.sel?'Pass for '+seatName(S.active):'Pass turn';
+  $('start').classList.toggle('hidden',!S.coord||S.started);
+  $('start').disabled=!seats.some((x,i)=>i>0&&x.o!==FREE);
+}
+function ctrRow(label,sub,v,cmd,warnAt){
+  const ok=canEdit()&&v>=0;
+  return '<div class="ctr'+(warnAt&&v>=warnAt?' warn':'')+'"><div class="lbl">'+label+(sub?'<small>'+sub+'</small>':'')+'</div>'+
+    '<button class="act" data-c="'+cmd+' -1"'+(ok&&v>0?'':' disabled')+'>−</button><span class="v">'+(v>=0?v:'…')+'</span><button class="act" data-c="'+cmd+' 1"'+(ok?'':' disabled')+'>+</button></div>';
+}
+function renderSheet(){
+  const i=sheetSeat,x=S.seat&&S.seat[i];
+  if(!x||!S.started){closeSheet();return}
+  const ed=canEdit(),me=i===S.sel;
+  let h='<div class="sh-head"><div class="t"><b>'+esc(seatName(i))+(me?' (you)':'')+'</b><span class="hint" style="margin:0">'+(x.o===FREE?'No device · edit freely':esc(x.d||('Seat '+(i+1))))+'</span></div><button class="fit" id="closeSheet">Done</button></div>';
+  h+='<div class="sh-life">'+(x.r?x.l:'…')+'</div>';
+  h+='<div class="pad act">'+[-5,-1,1,5].map(d=>'<button data-c="life '+i+' '+d+'"'+(ed?'':' disabled')+'>'+(d>0?'+':'−')+Math.abs(d)+'</button>').join('')+'</div>';
+  h+='<h3>Counters</h3>';
+  h+=ctrRow('Poison','10 is lethal',x.p,'ctr '+i+' 0',10);
+  h+=ctrRow('Energy','',x.e,'ctr '+i+' 1');
+  h+=ctrRow('Experience','',x.x,'ctr '+i+' 2');
+  h+='<h3>Mana pool</h3><div class="mana">'+MANA.map((m,k)=>{const v=x.m[k],ok=ed&&v>=0;
+    return '<div class="m"><span class="sym" style="background:var('+m[2]+')" title="'+m[1]+'">'+m[0]+'</span><span class="v">'+(v>=0?v:'…')+'</span>'+
+      '<div class="b act"><button data-c="ctr '+i+' '+(11+k)+' -1"'+(ok&&v>0?'':' disabled')+'>−</button><button data-c="ctr '+i+' '+(11+k)+' 1"'+(ok?'':' disabled')+'>+</button></div></div>'}).join('')+'</div>';
+  h+='<h3>Commander damage taken</h3>';
+  const src=S.seat.map((y,j)=>({y,j})).filter(o=>o.j!==i);
+  if(!src.length)h+='<div class="hint">No opponents.</div>';
+  for(const o of src){
+    const two=o.y.pc===2;
+    h+=ctrRow('from '+esc(seatName(o.j))+(two?' · A':''),'',x.ca[o.j],'ctr '+i+' 10',21).replace(/data-c="ctr (\d+) 10 (-?1)"/g,'data-c="ctr $1 10 $2 '+o.j+'"');
+    if(two)h+=ctrRow('from '+esc(seatName(o.j))+' · B','partner commander',x.cb[o.j],'ctr '+i+' 10',21).replace(/data-c="ctr (\d+) 10 (-?1)"/g,'data-c="ctr $1 10 $2 '+(o.j+6)+'"');
+  }
+  h+='<div class="hint">'+(S.couple?'Commander damage also lowers life (change under You).':'Commander damage does not change life.')+'</div>';
+  const canPartner=ctl&&S.sel>=0&&(me||S.coord);
+  h+='<label class="switch'+(canPartner?'':' hidden')+'" style="margin-top:8px"><span>Partner commanders (two)</span><input type="checkbox" id="partnerSw"'+(x.pc===2?' checked':'')+'></label>';
+  // Partner adds "· B" rows for damage this player's second commander deals: they live in the other players' sheets.
+  if(x.pc===2)h+='<div class="hint">Partner on: other players\' sheets now have a "from '+esc(seatName(i))+' · B" row for this player\'s second commander.</div>';
+  $('sheet').innerHTML=h;
+  const sw=$('partnerSw');if(sw)sw.onchange=()=>send('partner '+i+' '+(sw.checked?1:0));
+  $('closeSheet').onclick=closeSheet;
+}
+function openSheet(i){sheetSeat=i;document.body.classList.add('sheet-open');renderSheet()}
+function closeSheet(){sheetSeat=null;document.body.classList.remove('sheet-open')}
+document.addEventListener('click',e=>{
+  const j=e.target.closest('[data-join]');if(j){send('join '+j.dataset.join);return}
+  const c=e.target.closest('[data-claim]');if(c){send('claim '+c.dataset.claim);return}
+  const cmd=e.target.closest('[data-c]');if(cmd){const p=cmd.dataset.c.split(' ');
+    // ctr SEAT TYPE DELTA [REF] / life SEAT DELTA
+    send(cmd.dataset.c);return}
+  const me=e.target.closest('[data-me]');if(me){if(S&&S.sel>=0)send('life '+S.sel+' '+me.dataset.me);return}
+  const st=e.target.closest('[data-storm]');if(st){send('ctr 0 20 '+st.dataset.storm);return}
+  const s=e.target.closest('[data-seat]');if(s&&S&&S.started){const i=+s.dataset.seat;if(S.seat[i])openSheet(i)}
+});
+$('sheetBack').onclick=closeSheet;
+['name','deck'].forEach(id=>$(id).addEventListener('input',()=>dirty[id]=true));
+$('saveName').onclick=()=>{const v=$('name').value.trim();if(!v){toast('Enter a name');return}send('name '+v);dirty.name=false;$('name').blur()};
+$('saveDeck').onclick=()=>{send('deck '+$('deck').value.trim());dirty.deck=false;$('deck').blur()};
+$('couple').onchange=()=>send('couple '+($('couple').checked?1:0));
+$('turnsOn').onchange=()=>send('turns '+($('turnsOn').checked?1:0));
+$('refresh').onclick=()=>send('rooms');
+$('scan').onclick=()=>{if(confirm('Scan channels 1-11? Wi-Fi drops for about 12 seconds.'))send('scan')};
+function rndCode(){return Math.floor(Math.random()*65535+1).toString(16).toUpperCase().padStart(4,'0')}
+$('code').value=rndCode();
+$('host').onclick=()=>{const c=$('code').value.trim().toUpperCase();if(!/^[0-9A-F]{4}$/.test(c)||c==='0000'){toast('Code: 4 hex digits (0-9, A-F)');return}send('host '+c+' '+$('seatsN').value+' '+$('lifeN').value)};
+$('leave').onclick=()=>{if(confirm('Leave this room?'))send('leave')};
+$('back').onclick=()=>send('leave');
+$('pass').onclick=()=>send('pass');
+$('start').onclick=()=>send('start');
+$('take').onclick=()=>{if(ws&&ws.readyState===1)ws.send('takeover '+TOKEN)};
+setInterval(tickClock,1000);
+connect();
+</script>
+</body>
+</html>

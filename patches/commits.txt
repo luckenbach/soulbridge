@@ -1,0 +1,14 @@
+- Interoperate with Soul Dial firmware 674f32b9 rooms
+- Document 674f32b9 beacons, POWER_TIMING, PEER_CAPS and admission
+- Host: keep room revision above a rejoining native peer's
+- SerialCounter: L SEAT DELTA lets the host edit any seat's life
+- EspNowRadio: pick a lobby's channel by strongest RSSI
+- EspNowRadio: label received frames with the tuned channel
+- Any-seat life edits; EspNowRadio beside a soft AP
+- Any-seat counters, partner per seat, game clock, 27-byte decks
+- tests: neutral room key in native674 fixtures
+- Unowned seats: edit, baselines, start and pass like a Soul Dial table
+- Seed counters from the native host's repair sweep (19/kind 2)
+- Life baselines after resume: host 19/kind 1, silent repair confirms
+- Client: per-seat nameHeard; one device may own several seats
+- Resume: adopt a moved room stamp; radio drop counters

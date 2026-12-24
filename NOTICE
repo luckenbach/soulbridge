@@ -1,0 +1,18 @@
+SoulBridge
+Copyright 2026 SoulBridge contributors. MIT License (see LICENSE).
+
+This project uses The Gathering (Open Life Counter Multiplayer) 0.1.0,
+Copyright 2026 Didget contributors, distributed under the MIT License. It is
+fetched into lib/the-gathering; patches/the-gathering-0.1.0-soulbridge.diff
+modifies it and is offered under the same MIT terms.
+
+Soul Dial compatibility is unofficial. Soul Dial and Didget names identify
+compatibility targets only; nothing here implies affiliation with or
+endorsement by their owners, or grants rights to their trademarks.
+
+No Soul Dial firmware, extracted firmware, credentials, device-specific data or
+raw packet captures are included.
+
+Third-party dependencies, each under its own license: Espressif Arduino-ESP32
+and ESP-IDF (Apache-2.0), ESP32Async AsyncTCP and ESPAsyncWebServer (LGPL-3.0),
+PlatformIO pioarduino platform (Apache-2.0).
