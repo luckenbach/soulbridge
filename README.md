@@ -151,7 +151,7 @@ listed in `patches/commits.txt`, and the library's own tests cover them
   admission, revision follow, and strongest-signal plus tuned-channel lobby labelling
 - any seated player may edit any seat's life and counters, including seats without a
   device, as Soul Dial allows; the host may start with free seats; deviceless seats'
-  turns can be passed
+  turns can be passed, and a Dial's own pass (native turn proposal) may hand the turn to one
 - counter baselines for every seat, including the native host's repair sweep
 - `adjustCounter`, `setPartnerFor`, `elapsed`, and deck labels up to 27 bytes
 - `EspNowRadio::begin(channel, withAp)` alongside a soft AP, a hop on/off switch
