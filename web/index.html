@@ -229,8 +229,12 @@ function renderRoom(){
   $('tapHint').classList.toggle('hidden',!S.started);
   $('lifeBox').classList.toggle('hidden',!S.started||S.sel<0);
   document.querySelectorAll('[data-me]').forEach(b=>b.disabled=!canEdit());
-  $('pass').classList.toggle('hidden',!S.started||!S.turnOn);$('pass').disabled=!S.canPass;
-  $('pass').textContent=S.canPass&&seats[S.active]&&S.active!==S.sel?'Pass for '+seatName(S.active):'Pass turn';
+  $('pass').classList.toggle('hidden',!S.started||!S.turnOn);
+  // Someone else's turn (a Dial, another phone, even another player on this board): the
+  // main button becomes the deliberate override, with a confirm.
+  const override=!S.canPass&&S.canPassAny&&seats[S.active]&&S.active!==S.sel;
+  $('pass').disabled=!S.canPass&&!override;$('pass').dataset.override=override?'1':'';
+  $('pass').textContent=override?'Pass for '+seatName(S.active)+'…':S.canPass&&seats[S.active]&&S.active!==S.sel?'Pass for '+seatName(S.active):'Pass turn';
   $('start').classList.toggle('hidden',!S.coord||S.started);
   $('start').disabled=!seats.some((x,i)=>i>0&&x.o!==FREE);
 }
@@ -300,7 +304,7 @@ $('code').value=rndCode();
 $('host').onclick=()=>{const c=$('code').value.trim().toUpperCase();if(!/^[0-9A-F]{4}$/.test(c)||c==='0000'){toast('Code: 4 hex digits (0-9, A-F)');return}send('host '+c+' '+$('seatsN').value+' '+$('lifeN').value)};
 $('leave').onclick=()=>{if(confirm(slot>0?'Leave your seat?':'Leave this room? Other players on this board leave too.'))send('leave')};
 $('back').onclick=()=>send('leave');
-$('pass').onclick=()=>send('pass');
+$('pass').onclick=()=>{if($('pass').dataset.override){if(confirm('Pass the turn for '+seatName(S.active)+'? This overrides their device.'))send('passfor')}else send('pass')};
 $('start').onclick=()=>send('start');
 $('take').onclick=()=>{if(ws&&ws.readyState===1)ws.send('takeover '+TOKEN)};
 $('joinp').onclick=()=>{if(ws&&ws.readyState===1)ws.send('joinplayer')};
