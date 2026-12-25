@@ -33,6 +33,9 @@ over the air.
   round. Turn tracking is a separate configuration domain (on/off). Any seated player
   may move the turn on: the native turn proposal (16 / kind 4: next seat, direction 1,
   round) is what SoulBridge sends to pass for another device.
+  A Soul Dial passes with that same proposal (static analysis; not yet captured on air),
+  also to a seat without a device. The host accepts that; it used to drop it silently, so the
+  Dial moved on and SoulBridge's page did not.
 - **Seats without a device and several seats per device:** after the start every seat is a
   player. Unclaimed seats show as "Player N" and anyone edits them. A Soul Dial can "quick add"
   players: it claims more seats under its own id, and each seat has its own label, often

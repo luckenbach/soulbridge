@@ -762,7 +762,7 @@ index 30a5039..34ff2ae 100644
    }
  };
 diff --git a/src/compat/SoulDialHost.h b/src/compat/SoulDialHost.h
-index 81b5343..cca52ad 100644
+index 81b5343..1e605a5 100644
 --- a/src/compat/SoulDialHost.h
 +++ b/src/compat/SoulDialHost.h
 @@ -6,7 +6,9 @@
@@ -908,7 +908,19 @@ index 81b5343..cca52ad 100644
        requestSnapshot();return true; // Existing known zero/nonzero baselines; never write zero.
      }
      if(p.type!=16&&p.type!=17)return false;
-@@ -258,11 +284,11 @@ struct Host {
+@@ -240,8 +266,10 @@ struct Host {
+       // Native sender 0x4207eb04: turn count is body7 LOW + context3 HIGH.
+       // This suffix is not a room revision; direction is body1, running flag4.
+       const unsigned active=le16(p.body+5);const uint32_t turn=le16(p.body+7)|(uint32_t(le16(p.context+3))<<16);
++      // The next seat may have no device: a Soul Dial table keeps deviceless
++      // players in turn order, and a Dial passes to them like to any seat.
+       if(p.body[1]>1||p.body[2]||active!=seat||!turn||turn>4095||
+-         !ownedMask(c,p.senderId)||!c.owner[active])return false;
++         !ownedMask(c,p.senderId))return false;
+       const uint32_t current=Client::tableTurnCount(turnNumber,c.activePlayer,c.seats);
+       const uint32_t proposed=Client::tableTurnCount(turn,active,c.seats);
+       // Soul Dial turn control belongs to the table: any assigned peer can
+@@ -258,11 +286,11 @@ struct Host {
        turnNotifyPending=true;notifyTurn(c,now);revision(c);requestSnapshot();return true;
      }
      if(c.count>=8)return false;
@@ -923,7 +935,7 @@ index 81b5343..cca52ad 100644
        !ownedMask(c,p.senderId))return false;
      }else return false;
      const uint16_t storedRevision=kind==1?c.revision[seat]:tracked->revision;
-@@ -299,11 +325,16 @@ struct Host {
+@@ -299,11 +327,16 @@ struct Host {
      for(unsigned seat=0;seat<c.seats;++seat){
        hashNumber(hash,uint16_t(c.life[seat]),2);hashNumber(hash,0,4);hashByte(hash,c.commanderCount[seat]);hashNumber(hash,c.owner[seat],4);
        if(c.owner[seat]){hashText(hash,names[seat],15);hashText(hash,decks[seat],27);}
@@ -944,7 +956,7 @@ index 81b5343..cca52ad 100644
        }hashNumber(hash,sum,4);
      }const uint16_t folded=uint16_t(hash)^uint16_t(hash>>16);return folded?folded:1;
    }
-@@ -313,7 +344,8 @@ struct Host {
+@@ -313,7 +346,8 @@ struct Host {
    // duplicate read-only resync requests cannot endlessly postpone completion.
    bool emitSnapshot(Client& c,uint32_t now){
      if(!snapshot||c.count>=4)return false;
@@ -954,7 +966,7 @@ index 81b5343..cca52ad 100644
      const unsigned tail=7+c.seats*perSeat,end=tail+5;Packet p{};const unsigned at=cursor;
      if(at==0)p=roomEvent(c,4);
      else if(at==1)p=roomEvent(c,5);
-@@ -337,11 +369,13 @@ struct Host {
+@@ -337,11 +371,13 @@ struct Host {
          p=base(c,13,uint8_t((deck?2:1)|(part<<4)));p.body[0]=seat;p.body[1]=deck?deckLength[seat]:nameLength[seat];
          for(unsigned i=0;i<5&&part*5+i<p.body[1];++i)p.body[2+i]=deck?decks[seat][part*5+i]:names[seat][part*5+i];
        }else {
@@ -1436,10 +1448,10 @@ index 0000000..00d2c15
 +}
 diff --git a/tests/unowned.cpp b/tests/unowned.cpp
 new file mode 100644
-index 0000000..004ffe1
+index 0000000..6d0365e
 --- /dev/null
 +++ b/tests/unowned.cpp
-@@ -0,0 +1,52 @@
+@@ -0,0 +1,57 @@
 +// SPDX-License-Identifier: MIT
 +#include "OpenLifeCounterMultiplayer.h"
 +#define CHECK(x) do{if(!(x))return __LINE__;}while(0)
@@ -1490,5 +1502,10 @@ index 0000000..004ffe1
 + CHECK(a.passAny(now));pump(2000);CHECK(b.state.activePlayer==0&&c.state.activePlayer==0);
 + CHECK(a.passAny(now));pump(2000);CHECK(b.state.activePlayer==1&&!a.state.canPass());
 + CHECK(a.passAny(now));pump(2000);CHECK(c.state.activePlayer==2);
++ // A Soul Dial passes with a native turn proposal (16/kind 4), also into the
++ // deviceless seat and on from it into the next round.
++ CHECK(c.state.passOverride(now));pump(2000);CHECK(a.state.activePlayer==3&&b.state.activePlayer==3&&c.state.activePlayer==3);
++ const uint32_t round=a.coordinator.turnNumber;
++ CHECK(b.state.passOverride(now));pump(2000);CHECK(a.state.activePlayer==0&&b.state.activePlayer==0&&c.state.activePlayer==0&&a.coordinator.turnNumber==round+1);
 + return 0;
 +}
