@@ -23,6 +23,10 @@ static const char* const AP_SSID = "SoulBridge";
 static const IPAddress AP_IP(192, 168, 4, 1);
 static const char* const HOST_NAME = "soulbridge";  // http://soulbridge.local/ (mDNS) and http://soulbridge/ (DNS)
 
+// One monotonic timeline for every session: a restored host continues the
+// clock its saved image was written on (see restoreHostRoom).
+uint32_t timeOffset = 0;
+uint32_t vnow() { return millis() + timeOffset; }
 EspNowRadio radio;
 // One Session per player on this board ("virtual devices", each with its own
 // sender id). Slot 0 is the board's main player: it hosts/joins rooms and owns
@@ -168,7 +172,7 @@ void schedule(Action a, uint8_t targetCh, unsigned x = 0, unsigned y = 0, unsign
   const bool moving = targetCh && targetCh != radio.channel();
   if (moving || a == DoScan) broadcastMove(a == DoScan ? 0 : targetCh, why);
   pending.action = a; pending.a = x; pending.b = y; pending.c = z;
-  pending.at = millis() + ((moving || a == DoScan) ? 600 : 0);
+  pending.at = vnow() + ((moving || a == DoScan) ? 600 : 0);
 }
 
 // ------------------------------------------------------------- resume ticket
@@ -188,10 +192,70 @@ void restoreResume() {
   if (!prefs.isKey(key) || prefs.getBytesLength(key) != sizeof b || prefs.getBytes(key, b, sizeof b) != sizeof b) return;
   if (!SoulDialProtocol::decodeResume(b, sizeof b, t) || t.self != radio.deviceId(curSlot)) { forgetResume(); return; }
   if (t.channel != radio.channel()) { if (curSlot) return; applyChannel(t.channel); }
-  const bool ok = radio.restore(*game, t, millis());
+  const bool ok = radio.restore(*game, t, vnow());
   memcpy(savedTicket[curSlot], b, sizeof b);
   char m[96]; snprintf(m, sizeof m, ok ? "Resuming seat %u in %04X..." : "Could not resume %04X.", t.seat + 1, t.key);
   if (curSlot) logf("slot %u: %s", curSlot, m); else setNote(m);
+}
+
+// --------------------------------------------------------------- host resume
+// While slot 0 hosts, its room is saved to NVS when it changes (at most every
+// 2 s, and every 60 s to keep the clock fresh). After a reboot it is restored
+// with the same code/term/stamp/revisions, so joined Dials and phones carry on.
+// If no other device is heard within 45 s the room is dropped (stale image).
+void leaveExtras(uint32_t now);
+Session::HostImage hostImg;  // static scratch (~2 KB)
+uint32_t hostKey = 0, hostSavedAt = 0, hostRestoredAt = 0; bool hostWatch = false;
+void forgetHost() { if (prefs.isKey("host")) prefs.remove("host"); if (prefs.isKey("hclk")) prefs.remove("hclk"); hostKey = 0; hostWatch = false; }
+// The room clock must never run backwards across a restore: a Soul Dial took a
+// timer that went back (image saved up to 60 s earlier) as a new game and showed
+// its "pick a face" start screen. The clock is saved every 5 s on its own, and a
+// restore resumes slightly ahead of it (a small forward jump is harmless).
+static const uint32_t ClockSaveMs = 5000, BootAllowanceMs = 1500;
+uint32_t clockSavedAt = 0;
+void saveHostClock(uint32_t now) {
+  if (!sessions[0]->isCoordinator() || now - clockSavedAt < ClockSaveMs) return;
+  prefs.putUInt("hclk", now); clockSavedAt = now;
+}
+void saveHost(uint32_t now) {
+  Session* h = sessions[0];
+  if (!h->isCoordinator()) return;
+  const uint32_t key = h->hostChangeKey();
+  const bool changed = key != hostKey;
+  if (!(changed && now - hostSavedAt >= 2000) && !(now - hostSavedAt >= 60000)) return;
+  if (!h->hostImage(hostImg, now)) return;
+  prefs.putBytes("host", &hostImg, sizeof hostImg); hostKey = key; hostSavedAt = now;
+}
+bool isLocal(uint32_t id) { for (auto* s : sessions) if (s && s->state.id == id) return true; return false; }
+void restoreHostRoom() {
+  if (!prefs.isKey("host") || prefs.getBytesLength("host") != sizeof hostImg) return;
+  if (prefs.getBytes("host", &hostImg, sizeof hostImg) != sizeof hostImg) { forgetHost(); return; }
+  // Continue the saved timeline, never behind where it was: the last saved clock
+  // plus its save interval and the boot time (or, without one, the image's
+  // maximum age). The downtime itself is not known and not counted.
+  uint32_t resumeAt = hostImg.savedAt + 60000 + BootAllowanceMs;
+  if (prefs.isKey("hclk")) { const uint32_t clk = prefs.getUInt("hclk", 0); if (int32_t(clk - hostImg.savedAt) >= 0) resumeAt = clk + ClockSaveMs + BootAllowanceMs; }
+  timeOffset = resumeAt - millis();
+  if (radio.channel() != 1) applyChannel(1);
+  use(0);
+  if (!sessions[0]->restoreHost(hostImg, vnow(), false)) { logf("host: saved room not restorable"); forgetHost(); timeOffset = 0; return; }
+  hostKey = sessions[0]->hostChangeKey(); hostSavedAt = hostRestoredAt = vnow(); hostWatch = true;
+  char m[96]; snprintf(m, sizeof m, "Resumed hosting %04X.", sessions[0]->state.key); setNote(m);
+}
+// Drop a restored room nobody else is in any more.
+void watchHost(uint32_t now) {
+  if (!hostWatch) return;
+  Session* h = sessions[0];
+  if (!h->isCoordinator()) { hostWatch = false; return; }
+  for (const auto& p : h->coordinator.peers)
+    if (p.id && !isLocal(p.id) && int32_t(p.seen - hostRestoredAt) > 0) { hostWatch = false; logf("host: room %04X resumed, peers back", h->state.key); return; }
+  // Other players on this board that resumed into the room count too.
+  for (unsigned k = 1; k < MaxSlots; ++k)
+    if (sessions[k]->state.phase == SoulDialProtocol::Client::Joined && sessions[k]->state.key == h->state.key) { hostWatch = false; logf("host: room %04X resumed with this board's players", h->state.key); return; }
+  if (now - hostRestoredAt >= 45000) {
+    logf("host: no other device came back to %04X; ending it", h->state.key);
+    leaveExtras(now); h->leave(now); forgetHost(); setNote("The resumed room was empty and has ended."); forcePush = true; hostWatch = false;
+  }
 }
 
 // ---------------------------------------------------------------- name book
@@ -332,7 +396,7 @@ void leaveExtras(uint32_t now) {
 }
 
 Result execute(const char* line) {
-  const uint32_t now = millis();
+  const uint32_t now = vnow();
   char verb[12] = ""; int n = 0; sscanf(line, "%11s%n", verb, &n);
   const char* args = line + n;
   unsigned a = 0, b = 0, c = 0; int d = 0;
@@ -379,6 +443,10 @@ Result execute(const char* line) {
     cleanLabel(nm, args + k, 15); auto& st = game->state;
     memcpy(st.seatNames[a], nm, sizeof nm); st.nameHeard[a] = true; forcePush = true;
     return res(true, "Seat %u label: %s", a + 1, nm[0] ? nm : "(empty)");
+  }
+  if (is("snap")) {  // snap: the host pushes a full state snapshot now (serial diagnostics)
+    if (!game->isCoordinator()) return res(false, "Only while hosting.");
+    game->coordinator.requestSnapshot(); return res(true, "Full snapshot requested.");
   }
   if (is("json")) { Serial.println(lastState[curSlot]); return res(true, "ok"); }
   if (is("slot")) {  // slot K: following serial commands act as slot K's player (serial debugging)
@@ -437,7 +505,7 @@ Result execute(const char* line) {
     return game->adjustSeat(a, d, now) ? res(true, "Seat %u %+d sent.", a + 1, d) : res(false, SYNC_HINT);
   }
   if (is("q") || is("leave")) {
-    if (!curSlot) leaveExtras(now);
+    if (!curSlot) { leaveExtras(now); forgetHost(); }
     game->leave(now); forgetResume(); return res(true, curSlot ? "Left your seat." : "Left the room.");
   }
   if (is("s") || is("start")) return game->start(now) ? res(true, "Game starting.") : res(false, "Only the host can start, once seats are claimed.");
@@ -500,6 +568,7 @@ void runPending(uint32_t now) {
     }
     case DoHost: {
       if (radio.channel() != 1) applyChannel(1);
+      forgetHost(); use(0); forgetResume();
       const bool ok = radio.host(*sessions[0], p.b, uint16_t(p.a), int(p.c), true, now);
       char m[96]; snprintf(m, sizeof m, ok ? "Hosting %04X, %u seats." : "Host %04X failed.", p.a, p.b); setNote(m);
       break;
@@ -564,7 +633,7 @@ size_t buildState(char* out, size_t cap) {
     PUT("],");
   }
   PUT("\"rooms\":[");
-  bool first = true; const uint32_t now = millis();
+  bool first = true; const uint32_t now = vnow();
   for (const auto& e : seen) {
     if (!e.used || now - e.at >= SeenKeepMs) continue;
     PUT("%s{\"code\":\"%04X\",\"seats\":%u,\"game\":%d,\"ch\":%u,\"old\":%d}", first ? "" : ",", e.code, e.seats, e.inGame, e.ch,
@@ -577,7 +646,7 @@ size_t buildState(char* out, size_t cap) {
 }
 // Each slot gets its own view (its seat, name, turn); viewers see slot 0's.
 void pushState() {
-  static char buf[4096]; static uint32_t clockAt[MaxSlots] = {}; const uint32_t now = millis();
+  static char buf[4096]; static uint32_t clockAt[MaxSlots] = {}; const uint32_t now = vnow();
   const bool force = forcePush; forcePush = false;
   for (unsigned k = 0; k < MaxSlots; ++k) {
     bool any = !k; for (auto id : clients) if (id && slotOfClient(id) == int(k)) any = true;
@@ -679,7 +748,7 @@ void handleInbox() {
         const unsigned k = unsigned(free);
         memcpy(slotToken[k], ci->token, 24); snprintf(slotName[k], 16, "Player %u", k + 1); slotDeck[k][0] = 0; saveSlot(k);
         sessions[k]->labels(slotName[k], slotDeck[k]);
-        const bool ok = radio.joinSame(*sessions[k], idx, millis());
+        const bool ok = radio.joinSame(*sessions[k], idx, vnow());
         if (ok) slotClient[k] = m.client; else { slotToken[k][0] = 0; saveSlot(k); }
         logf("slot %u: %s", k, ok ? "joining the room as another player" : "join failed");
         sendRoles(); reply(m.client, ok, m.text, ok ? "Joining as another player: claim a seat." : "Could not join."); forcePush = true; continue;
@@ -728,7 +797,8 @@ void setup() {
 
   loadBook(); loadRoomLabels();
   if (prefs.isKey("ctl")) snprintf(controllerToken, sizeof controllerToken, "%s", prefs.getString("ctl", "").c_str());
-  for (unsigned k = 0; k < MaxSlots; ++k) { use(k); restoreResume(); }
+  restoreHostRoom();
+  for (unsigned k = 0; k < MaxSlots; ++k) { use(k); if (!(k == 0 && sessions[0]->active())) restoreResume(); }
   use(0);
   dns.setErrorReplyCode(DNSReplyCode::NoError);
   dns.start(53, "*", AP_IP);
@@ -756,7 +826,7 @@ void setup() {
 
 void loop() {
   if (!game) { delay(10); return; }
-  const uint32_t now = millis();
+  const uint32_t now = vnow();
   radio.poll(sessions, MaxSlots, now);
   dns.processNextRequest();
   handleInbox();
@@ -781,9 +851,9 @@ void loop() {
   static uint32_t pushedAt = 0, shownAt = 0, cleanAt = 0, lastPhase = 255;
   if (game->state.phase != lastPhase) { lastPhase = game->state.phase; logf("phase -> %s", modeName()); forcePush = true; }
   if (now - pushedAt >= 150) { pushedAt = now; pushState(); }
-  if (now - cleanAt >= 1000) { cleanAt = now; ws.cleanupClients(); tendNames(now);
+  if (now - cleanAt >= 1000) { cleanAt = now; ws.cleanupClients(); tendNames(now); saveHost(now); saveHostClock(now); watchHost(now);
     // An extra player's slot is freed once its session is idle (left, or the room ended).
-    for (unsigned k = 1; k < MaxSlots; ++k) if (slotToken[k][0] && sessions[k]->state.phase == SoulDialProtocol::Client::Discover) {
+    for (unsigned k = 1; k < MaxSlots; ++k) if (slotToken[k][0] && (sessions[k]->state.phase == SoulDialProtocol::Client::Discover || sessions[k]->state.phase == SoulDialProtocol::Client::Lost)) {
       slotToken[k][0] = 0; saveSlot(k); slotClient[k] = 0; sendRoles(); forcePush = true; logf("slot %u: freed", k);
     }
   }

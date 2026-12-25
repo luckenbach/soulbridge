@@ -247,7 +247,7 @@ index c2a99d5..c6ce790 100644
  };
  }
 diff --git a/src/OpenLifeCounterMultiplayer.h b/src/OpenLifeCounterMultiplayer.h
-index bd4e951..5ae95de 100644
+index bd4e951..2f1e162 100644
 --- a/src/OpenLifeCounterMultiplayer.h
 +++ b/src/OpenLifeCounterMultiplayer.h
 @@ -32,10 +32,12 @@ public:
@@ -313,7 +313,51 @@ index bd4e951..5ae95de 100644
    const SoulDialProtocol::Client::Counter* counter(unsigned seat,unsigned type,unsigned reference=255){
      return coordinator.running?coordinator.counter(state,seat,type,reference):state.counterFor(seat,type,reference);
    }
-@@ -130,8 +164,10 @@ public:
+@@ -73,11 +107,43 @@ public:
+   }
+   // Caller stores ticket.channel and ticket.mac from its actual radio binding.
+   bool ticket(SoulDialProtocol::ResumeTicket& t)const{
++    if(coordinator.running)return false; // a host resumes with restoreHost, never as a joiner
+     if(state.selected<0||!state.started||state.recovering||state.host==id_)return false;
+     t.self=id_;t.host=state.host;t.key=state.key;t.stamp=state.stamp;t.seat=state.selected;t.seats=state.seats;
+     t.mixedRoom=true;t.managedRoom=state.managedRoom;
+     for(unsigned i=0;i<3;++i)t.term[i]=state.context[i];return true;
+   }
++  // Host resume. A coordinator's whole room state is plain data: save it
++  // (rate-limited) and restore it after a reboot so joined devices continue
++  // with the same code, term, stamp and revisions. The caller must keep one
++  // monotonic timeline: after a restore, pass now >= image.savedAt (e.g. a
++  // clock offset), so every stored timestamp stays meaningful.
++  struct HostImage {uint32_t magic=0,size=0,device=0,savedAt=0;SoulDialProtocol::Client state{};
++    SoulDialProtocol::Host coordinator{};SoulDialProtocol::Lease lease{};char name[16]{},deck[28]{};};
++  static constexpr uint32_t HostImageMagic=0x31484253u; // "SBH1"
++  bool hostImage(HostImage& out,uint32_t now)const{
++    if(!coordinator.running)return false;
++    out=HostImage{};out.magic=HostImageMagic;out.size=sizeof(HostImage);out.device=id_;out.savedAt=now;
++    out.state=state;out.coordinator=coordinator;out.lease=lease;
++    for(unsigned i=0;i<16;++i)out.name[i]=name_[i];for(unsigned i=0;i<28;++i)out.deck[i]=deck_[i];return true;
++  }
++  // A value that changes whenever the room's meaningful state does (owners,
++  // labels, life, counters, topology, turn): save on change, not on timers.
++  uint32_t hostChangeKey(){
++    if(!coordinator.running)return 0;
++    uint32_t k=coordinator.stateHash(state);k=k*31u+coordinator.turnNumber;k=k*31u+state.activePlayer;
++    k=k*31u+state.started;k=k*31u+state.turnEnabled;k=k*31u+state.domainClock;return k?k:1;
++  }
++  // snapshot=false: peers keep their copy and no full state burst is pushed
++  // (a native Soul Dial re-ran its game-start screen on that burst mid-game).
++  bool restoreHost(const HostImage& in,uint32_t now,bool snapshot=true){
++    if(active()||in.magic!=HostImageMagic||in.size!=sizeof(HostImage)||in.device!=id_||!in.coordinator.running)return false;
++    if(int32_t(now-in.savedAt)<0)return false; // the caller's clock must continue the saved timeline
++    state=in.state;coordinator=in.coordinator;lease=in.lease;damage={};
++    for(unsigned i=0;i<16;++i)name_[i]=in.name[i];name_[15]=0;for(unsigned i=0;i<28;++i)deck_[i]=in.deck[i];deck_[27]=0;
++    state.count=state.head=state.tail=0;coordinator.snapshot=false;coordinator.snapshotAgain=false;coordinator.cursor=0;
++    if(snapshot)coordinator.requestSnapshot();namePart_=labelParts();return true;
++  }
+   // Best-effort intentional departure. Call before shutting down the radio.
+   // Persistence policy is the application's responsibility (see integration).
+   void leave(uint32_t now){
+@@ -130,8 +196,10 @@ public:
    uint32_t sendFailures=0;
  private:
    uint32_t id_,lastSend_=0,shadowAt_=0;Send send_;void* context_;
@@ -326,7 +370,7 @@ index bd4e951..5ae95de 100644
    void resetNames(){namePart_=0;}
    bool emit(const uint8_t* b,size_t n){return send_&&send_(b,n,context_);}
    void sendLease(uint8_t kind,uint32_t now){
-@@ -140,15 +176,17 @@ private:
+@@ -140,15 +208,17 @@ private:
      f.encode(b);if(!emit(b,sizeof(b)))++sendFailures;lease.lastSend=now;
    }
    void sendName(){
@@ -872,6 +916,62 @@ index 0000000..8c90b10
 + CHECK(b.adjustCounter(0,Commander,3,now,8));pump(3000); // seat 0 hit by seat 2's partner commander
 + CHECK(a.counter(0,Commander,8)->value==3&&a.state.life[0]==37);
 + CHECK(a.elapsed(now)>20000&&b.elapsed(now)>0);
++ return 0;
++}
+diff --git a/tests/host_resume.cpp b/tests/host_resume.cpp
+new file mode 100644
+index 0000000..27afab6
+--- /dev/null
++++ b/tests/host_resume.cpp
+@@ -0,0 +1,50 @@
++// SPDX-License-Identifier: MIT
++#include "OpenLifeCounterMultiplayer.h"
++#define CHECK(x) do{if(!(x))return __LINE__;}while(0)
++using namespace OpenLifeCounter;
++struct Frame {uint8_t b[52];unsigned n,from;};
++Frame frames[512];unsigned head=0,tail=0,count=0;bool enabled[4]={true,true,true,true};
++bool tx(const uint8_t* b,size_t n,void* tag){
++  unsigned from=unsigned(reinterpret_cast<uintptr_t>(tag));
++  if(count==512)return false;auto& f=frames[head];f.n=n;f.from=from;
++  for(unsigned i=0;i<n;++i)f.b[i]=b[i];head=(head+1)%512;++count;return true;
++}
++Session a(101,tx,reinterpret_cast<void*>(0)),b(102,tx,reinterpret_cast<void*>(1)),c(103,tx,reinterpret_cast<void*>(2)),d(104,tx,reinterpret_cast<void*>(3));
++Session* nodes[]={&a,&b,&c,&d};uint32_t now=100;
++void pump(unsigned duration){for(unsigned i=0;i<duration;i+=20){now+=20;
++ for(unsigned s=0;s<4;++s)if(enabled[s])nodes[s]->tick(now);
++ unsigned budget=512;while(count&&budget--){Frame f=frames[tail];tail=(tail+1)%512;--count;
++  for(unsigned s=0;s<4;++s)if(s!=f.from&&enabled[s])nodes[s]->receive(f.b,f.n,now,true);}
++}}
++extern "C" int run(){
++ enabled[3]=false;
++ a.labels("Host","Deck H");b.labels("Bob");c.labels("Cat");
++ CHECK(a.host(4,0x5a1f,40,true,77,now));
++ auto announcement=a.coordinator.announce(a.state,now);
++ CHECK(b.join(announcement,now)&&c.join(announcement,now));pump(2000);
++ CHECK(b.claim(1,now)&&c.claim(2,now));pump(5000);
++ CHECK(a.start(now));pump(8000);
++ CHECK(b.adjustSeat(2,-3,now));pump(3000);CHECK(a.pass(now));pump(2000);
++ // A joiner ticket is never issued for a hosting session.
++ SoulDialProtocol::ResumeTicket t;CHECK(!a.ticket(t)&&b.ticket(t));
++ // Snapshot the host, then the host "reboots": its node goes silent.
++ Session::HostImage img;CHECK(a.hostImage(img,now));const uint32_t key=a.hostChangeKey();CHECK(key);
++ enabled[0]=false;pump(3000); // ~3 s offline
++ // A fresh Session with the same device id restores the image and continues
++ // the same timeline (now >= savedAt).
++ Session r(101,tx,reinterpret_cast<void*>(0));r.labels("Host","Deck H");
++ CHECK(!r.restoreHost(img,img.savedAt-1));
++ CHECK(r.restoreHost(img,now)&&r.isCoordinator()&&r.state.started&&r.state.life[2]==37);
++ nodes[0]=&r;enabled[0]=true;pump(6000);
++ // Peers stayed in the room and keep playing with the restored host.
++ CHECK(b.active()&&c.active()&&b.state.selected==1&&c.state.selected==2);
++ CHECK(b.state.activePlayer==1&&b.state.canPass());
++ CHECK(b.pass(now));pump(2000);CHECK(r.state.activePlayer==2&&c.state.canPass());
++ CHECK(c.adjustCounter(1,Poison,2,now));pump(3000);CHECK(r.counter(1,Poison)->value==2&&b.counter(1,Poison)->value==2);
++ CHECK(r.adjustSeat(3,-1,now));pump(3000);CHECK(b.state.life[3]==39);
++ CHECK(r.hostChangeKey()!=key);
++ // A wrong device id or a non-host image is refused.
++ Session other(999,tx,reinterpret_cast<void*>(0));CHECK(!other.restoreHost(img,now));
++ Session::HostImage none;CHECK(!b.hostImage(none,now));
 + return 0;
 +}
 diff --git a/tests/multi_claim.cpp b/tests/multi_claim.cpp
