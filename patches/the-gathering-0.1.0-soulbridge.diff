@@ -247,10 +247,24 @@ index c2a99d5..c6ce790 100644
  };
  }
 diff --git a/src/OpenLifeCounterMultiplayer.h b/src/OpenLifeCounterMultiplayer.h
-index bd4e951..2f1e162 100644
+index bd4e951..898c488 100644
 --- a/src/OpenLifeCounterMultiplayer.h
 +++ b/src/OpenLifeCounterMultiplayer.h
-@@ -32,10 +32,12 @@ public:
+@@ -9,7 +9,12 @@ using Packet = SoulDialProtocol::Packet;
+ using Damage = SoulDialProtocol::Directed::Input;
+ enum Counter : unsigned { Life=254, Poison=0, Energy=1, Experience=2,
+   Commander=10, WhiteMana=11, BlueMana=12, BlackMana=13, RedMana=14,
+-  GreenMana=15, ColorlessMana=16, Storm=20 };
++  GreenMana=15, ColorlessMana=16, Storm=20,
++  // Optional native counters (a seat has one only after someone adds it).
++  // Monarch, Initiative, Ascend, K.O and Day/Night are on/off (0 or 1);
++  // Monarch and Initiative have one holder; Storm and Day/Night are shared.
++  Treasure=3, Radiation=4, Monarch=5, Initiative=6, Ascend=7, DayNight=8,
++  CommanderTax=9, Shield=17, KnockedOut=18, Food=21 };
+ 
+ // Single-threaded session controller. Feed received bytes and call tick from
+ // your main loop, never from an ESP-NOW callback. The application owns radio,
+@@ -32,10 +37,12 @@ public:
      if(!coordinator.begin(state,id_,seats,entropy,now,room,startingLife,turns,roomId))return false;
      lease.start(state,now); resetNames(); return true;
    }
@@ -265,7 +279,7 @@ index bd4e951..2f1e162 100644
    }
    bool active()const{return state.phase==SoulDialProtocol::Client::Joining||state.phase==SoulDialProtocol::Client::Joined;}
    bool isCoordinator()const{return coordinator.running;}
-@@ -46,6 +48,38 @@ public:
+@@ -46,6 +53,42 @@ public:
      return coordinator.running?coordinator.edit(state,state.selected,type,reference,delta,true)
        :type==Life?state.change(delta,now):state.changeCounterFrom(type,reference,delta,now,true);
    }
@@ -280,7 +294,11 @@ index bd4e951..2f1e162 100644
 +  bool adjustCounter(unsigned seat,unsigned type,int delta,uint32_t now,unsigned reference=255,bool coupled=true){
 +    if(state.selected<0)return false;
 +    if(type==Life)return adjustSeat(seat,delta,now);
-+    if(type==Storm)seat=0;
++    if(SoulDialProtocol::Client::sharedType(type))seat=0;
++    // Monarch/Initiative have one holder: taking it clears whoever had it.
++    if(SoulDialProtocol::Client::exclusiveType(type)&&delta>0)
++      for(unsigned other=0;other<state.seats;++other){const auto* held=counter(other,type);
++        if(other!=seat&&held&&held->known&&held->value>0)adjustCounter(other,type,-held->value,now,reference,coupled);}
 +    return coordinator.running?coordinator.edit(state,seat,type,reference,delta,coupled)
 +      :state.changeCounterSeat(seat,type,reference,delta,now,coupled);
 +  }
@@ -304,7 +322,7 @@ index bd4e951..2f1e162 100644
    bool pass(uint32_t now){return state.canPass()&&(coordinator.running?coordinator.pass(state,now):state.passTurn(now));}
    bool setTurnTracking(bool enabled,uint32_t now){return state.selected>=0&&(coordinator.running
      ?coordinator.setTurnPassing(state,enabled,state.selected,now):state.setTurnPassing(enabled,now));}
-@@ -56,7 +90,7 @@ public:
+@@ -56,7 +99,7 @@ public:
      state.queue(p);state.queue(p);state.commanderCount[state.selected]=p.body[1];state.wantCommanders();return true;
    }
    bool attack(unsigned target,const Damage& hit,uint32_t now){return damage.begin(state,coordinator.running?&coordinator:nullptr,target,hit,now);}
@@ -313,7 +331,7 @@ index bd4e951..2f1e162 100644
    const SoulDialProtocol::Client::Counter* counter(unsigned seat,unsigned type,unsigned reference=255){
      return coordinator.running?coordinator.counter(state,seat,type,reference):state.counterFor(seat,type,reference);
    }
-@@ -73,11 +107,43 @@ public:
+@@ -73,11 +116,43 @@ public:
    }
    // Caller stores ticket.channel and ticket.mac from its actual radio binding.
    bool ticket(SoulDialProtocol::ResumeTicket& t)const{
@@ -330,7 +348,7 @@ index bd4e951..2f1e162 100644
 +  // clock offset), so every stored timestamp stays meaningful.
 +  struct HostImage {uint32_t magic=0,size=0,device=0,savedAt=0;SoulDialProtocol::Client state{};
 +    SoulDialProtocol::Host coordinator{};SoulDialProtocol::Lease lease{};char name[16]{},deck[28]{};};
-+  static constexpr uint32_t HostImageMagic=0x31484253u; // "SBH1"
++  static constexpr uint32_t HostImageMagic=0x32484253u; // "SBH2" (optional counters)
 +  bool hostImage(HostImage& out,uint32_t now)const{
 +    if(!coordinator.running)return false;
 +    out=HostImage{};out.magic=HostImageMagic;out.size=sizeof(HostImage);out.device=id_;out.savedAt=now;
@@ -357,7 +375,7 @@ index bd4e951..2f1e162 100644
    // Best-effort intentional departure. Call before shutting down the radio.
    // Persistence policy is the application's responsibility (see integration).
    void leave(uint32_t now){
-@@ -130,8 +196,10 @@ public:
+@@ -130,8 +205,10 @@ public:
    uint32_t sendFailures=0;
  private:
    uint32_t id_,lastSend_=0,shadowAt_=0;Send send_;void* context_;
@@ -370,7 +388,7 @@ index bd4e951..2f1e162 100644
    void resetNames(){namePart_=0;}
    bool emit(const uint8_t* b,size_t n){return send_&&send_(b,n,context_);}
    void sendLease(uint8_t kind,uint32_t now){
-@@ -140,15 +208,17 @@ private:
+@@ -140,15 +217,17 @@ private:
      f.encode(b);if(!emit(b,sizeof(b)))++sendFailures;lease.lastSend=now;
    }
    void sendName(){
@@ -393,10 +411,48 @@ index bd4e951..2f1e162 100644
      for(unsigned i=0;i<5&&part*5+i<length;++i)p.body[2+i]=text[part*5+i];if(state.queue(p))++namePart_;
    }
 diff --git a/src/compat/SoulDialClient.h b/src/compat/SoulDialClient.h
-index 30a5039..d923e8c 100644
+index 30a5039..34ff2ae 100644
 --- a/src/compat/SoulDialClient.h
 +++ b/src/compat/SoulDialClient.h
-@@ -25,6 +25,10 @@ struct Client {
+@@ -5,7 +5,7 @@
+ // Experimental two-to-four-seat client. Independent implementation; no radio or UI here.
+ namespace SoulDialProtocol {
+ struct Client {
+-  static constexpr unsigned MaxSeats=4,ExtraCount=9;
++  static constexpr unsigned MaxSeats=4,CoreExtras=9,ExtraCount=19;
+   static bool validSeats(unsigned n){return n>=2&&n<=MaxSeats;}
+   // Native rounds increment when the sequence crosses seat zero. Convert the
+   // default mixed-room order into the table-wide turn ordinal for Didget UI.
+@@ -15,9 +15,25 @@ struct Client {
+     return round-1>(0xffffffffu-offset)/n?0xffffffffu:(round-1)*n+offset;
+   }
+   // Normal numeric types independently mapped from the owner's counter descriptors.
+-  // Storm20, Energy1, Experience2; W/U/B/R/G/C mana11..16. Only Storm is shared.
+-  static uint8_t extraType(unsigned index){return index==0?20:index==1?1:index==2?2:11+index-3;}
+-  static int extraIndex(unsigned type){return type==20?0:type==1?1:type==2?2:type>=11&&type<=16?type-11+3:-1;}
++  // Core (every seat has them once a game starts): Storm20, Energy1,
++  // Experience2; W/U/B/R/G/C mana11..16. Optional (674f32b9 descriptor table;
++  // a seat only has one after someone adds it): Treasure3, Radiation4,
++  // Monarch5, Initiative6, Ascend7, Day/Night8, Commander tax9, Shield17,
++  // K.O18, Food21. Storm and Day/Night are shared (held on seat 0).
++  static constexpr uint8_t OptionalTypes[ExtraCount-CoreExtras]={3,4,5,6,7,8,9,17,18,21};
++  static uint8_t extraType(unsigned index){return index==0?20:index==1?1:index==2?2:index<CoreExtras?11+index-3:OptionalTypes[index-CoreExtras];}
++  static int extraIndex(unsigned type){
++    if(type==20)return 0;if(type==1||type==2)return int(type);if(type>=11&&type<=16)return int(type-11+3);
++    for(unsigned i=0;i<ExtraCount-CoreExtras;++i)if(OptionalTypes[i]==type)return int(CoreExtras+i);
++    return -1;
++  }
++  static bool optionalType(unsigned type){const int i=extraIndex(type);return i>=int(CoreExtras);}
++  static bool sharedType(unsigned type){return type==20||type==8;}
++  // Native per-type mode (4226307c): 1 count, +4 shared, 8 on/off, +2 one
++  // holder at a time. Part of each counter's state-hash entry.
++  static uint8_t typeMode(unsigned type){return type==20?5:type==8?12:type==5||type==6?10:type==7||type==18?8:1;}
++  static bool toggleType(unsigned type){return typeMode(type)&8;}
++  static bool exclusiveType(unsigned type){return (typeMode(type)&10)==10;}
+   enum Phase { Discover, Joining, Joined, Lost } phase=Discover;
+   uint32_t id=0,host=0,lastHost=0,lastHello=0,joinAt=0,lastWrite=0,claimAt=0,lastRepair=0,counterSetupAt=0;
+   uint16_t key=0,stamp=0,serial=1,domainClock=0,revision[MaxSeats]{};
+@@ -25,6 +41,10 @@ struct Client {
    bool managedRoom=false,uuidKnown=false,continuityReady=false;uint8_t roomUuid[16]{},uuidParts=0;
    uint32_t peerSeen[MaxSeats]{},elapsedMs=0,elapsedAt=0;
    bool hostMissing=false;
@@ -407,7 +463,7 @@ index 30a5039..d923e8c 100644
    uint32_t owner[MaxSeats]{};
    int16_t life[MaxSeats]{};
    struct Counter {int16_t value=0;uint16_t revision=0;uint8_t reference=0;bool known=false;};
-@@ -33,11 +37,36 @@ struct Client {
+@@ -33,12 +53,39 @@ struct Client {
    bool turnRestartPending=false;uint16_t turnRestartRevision=0;uint32_t turnRestartAt=0;uint8_t turnRestartAttempts=0;
    uint8_t turnOriginSeat=0;bool turnEnabled=true,turnSettingPending=false;uint16_t settingIntentRevision=0;bool settingDesired=true;uint32_t settingSentAt=0,settingRetryAt=0;
    char seatNames[MaxSeats][16]{},seatDecks[MaxSeats][28]{};
@@ -419,12 +475,15 @@ index 30a5039..d923e8c 100644
    int16_t startingLife=40;
    bool known[MaxSeats]{},lifeReady[MaxSeats]{},started=false,claimTimedOut=false;
    uint8_t repairAttempts[MaxSeats]{};
+-  uint16_t extraWanted=0;uint8_t extraAttempts[ExtraCount]{};
 +  // Baselines for other seats (owned or not): poison, extras, commander refs.
-+  static constexpr unsigned TableSlots=1+ExtraCount+12;
++  // Optional counters are never asked for: a find-or-create would add them to
++  // every seat on a native host. They are learned from sweeps and edits.
++  static constexpr unsigned TableSlots=1+CoreExtras+12;
 +  uint8_t tableAttempts[MaxSeats][TableSlots]{};uint32_t tableAskAt=0;uint16_t tableCursor=0;
 +  bool tableSlot(unsigned seat,unsigned slot,unsigned& type,unsigned& ref)const{
-+    if(slot==0){type=0;ref=255;}else if(slot<=ExtraCount){type=extraType(slot-1);ref=255;if(type==20&&seat)return false;}
-+    else{type=10;ref=slot-1-ExtraCount;if(!validReference(seat,10,ref)||(ref>=6&&commanderCount[ref-6]!=2))return false;}
++    if(slot==0){type=0;ref=255;}else if(slot<=CoreExtras){type=extraType(slot-1);ref=255;if(type==20&&seat)return false;}
++    else{type=10;ref=slot-1-CoreExtras;if(!validReference(seat,10,ref)||(ref>=6&&commanderCount[ref-6]!=2))return false;}
 +    return true;
 +  }
 +  // One read-only find-or-create request (delta 0) per unknown table baseline,
@@ -441,10 +500,11 @@ index 30a5039..d923e8c 100644
 +    }
 +    return false;
 +  }
-   uint16_t extraWanted=0;uint8_t extraAttempts[ExtraCount]{};
++  uint32_t extraWanted=0;uint8_t extraAttempts[ExtraCount]{};
    uint32_t extraAt[ExtraCount]{},extraResyncAt=0;bool extraResyncPending=false;
    uint16_t commanderWanted=0;uint8_t commanderAttempts[12]{};
-@@ -51,10 +80,13 @@ struct Client {
+   uint32_t commanderAt[12]{};
+@@ -51,10 +98,13 @@ struct Client {
    int8_t selected=-1,claiming=-1;
    uint8_t retries=0,head=0,tail=0,count=0;
    Packet outgoing[8]{};
@@ -460,7 +520,7 @@ index 30a5039..d923e8c 100644
    bool passTurn(uint32_t now){
      if(!canPass()||count==8)return false;
      if(hostMissing&&!managedRoom){
-@@ -65,6 +97,16 @@ struct Client {
+@@ -65,6 +115,16 @@ struct Client {
      passIntentRevision=nextRevision();
      if(!queue(passIntent()))return false;turnPending=true;turnFailed=false;turnSentAt=turnRetryAt=now;turnSentOnce=true;return true;
    }
@@ -477,7 +537,41 @@ index 30a5039..d923e8c 100644
    Packet restartIntent(){Packet p=base(17,4);p.body[0]=turnOriginSeat;p.body[1]=1;put16(p.body+3,turnRestartRevision);put16(p.body+5,turnOriginSeat);put16(p.body+7,1);put16(p.context+3,0);return p;}
    void requestNativeRestart(uint32_t now){turnRestartRevision=nextRevision();turnRestartPending=true;turnRestartAttempts=0;turnRestartAt=now-500;}
    Packet settingIntent(){Packet p=base(17,6);p.body[0]=activePlayer;p.body[1]=settingDesired?1:65;put16(p.body+3,settingIntentRevision);return p;}
-@@ -148,11 +190,20 @@ struct Client {
+@@ -86,8 +146,8 @@ struct Client {
+   }
+   bool countersReady()const{if(selected<0||!poison[selected].known||!commander[selected].known)return false;for(unsigned source=0;source<seats;++source)if(commanderCount[source]==2&&!partnerFrom[selected][source].known)return false;return true;}
+   bool isPeer(uint32_t peer)const{for(unsigned i=0;i<seats;++i)if(owner[i]&&owner[i]==peer)return true;return false;}
+-  Counter& extraFor(unsigned seat,unsigned i){return extra[i==0?0:seat][i];}
+-  const Counter& extraFor(unsigned seat,unsigned i)const{return extra[i==0?0:seat][i];}
++  Counter& extraFor(unsigned seat,unsigned i){return extra[sharedType(extraType(i))?0:seat][i];}
++  const Counter& extraFor(unsigned seat,unsigned i)const{return extra[sharedType(extraType(i))?0:seat][i];}
+   Counter* trackedCounter(unsigned seat,unsigned type){
+     if(seat>=seats)return nullptr;
+     if(type==0)return &poison[seat];if(type==10)return &commander[seat];
+@@ -100,11 +160,11 @@ struct Client {
+     return type==10&&reference!=seat?&commanderFrom[seat][reference]:trackedCounter(seat,type);
+   }
+   void wantExtras(uint32_t now,bool retry=false){
+-    extraWanted=(1u<<ExtraCount)-1;if(retry)for(unsigned i=0;i<ExtraCount;++i){extraAttempts[i]=0;extraAt[i]=now;}
++    extraWanted=(1u<<CoreExtras)-1;if(retry)for(unsigned i=0;i<CoreExtras;++i){extraAttempts[i]=0;extraAt[i]=now;}
+   }
+   bool extrasTimedOut(uint32_t now)const{
+     if(selected<0)return false;
+-    for(unsigned i=0;i<ExtraCount;++i)if(!extraFor(selected,i).known&&extraAttempts[i]>=3&&uint32_t(now-extraAt[i])>=3300)return true;
++    for(unsigned i=0;i<CoreExtras;++i)if(!extraFor(selected,i).known&&extraAttempts[i]>=3&&uint32_t(now-extraAt[i])>=3300)return true;
+     return false;
+   }
+   bool counterTimedOut(uint32_t now)const{return phase==Joined&&started&&selected>=0&&!countersReady()&&counterAttempts>=3&&!counterResyncPending&&uint32_t(now-counterSetupAt)>=3000;}
+@@ -118,7 +178,7 @@ struct Client {
+     if(!countersReady()){counterAttempts=0;counterResyncPending=false;counterSetupAt=now;}
+     wantCommanders();wantExtras(now);
+     for(unsigned ref=0;ref<12;++ref)if(validReference(selected,10,ref)&&!counterFor(selected,10,ref)->known){commanderAttempts[ref]=0;commanderAt[ref]=0;}
+-    for(unsigned i=0;i<ExtraCount;++i)if(!extraFor(selected,i).known){extraAttempts[i]=0;extraAt[i]=0;}
++    for(unsigned i=0;i<CoreExtras;++i)if(!extraFor(selected,i).known){extraAttempts[i]=0;extraAt[i]=0;}
+     refreshPending=true;
+     if(requestState())refreshPending=false;
+     return true;
+@@ -148,11 +208,20 @@ struct Client {
      p.body[1]=seat>=0?seat:0;p.body[2]=seat>=0?1u<<seat:0;
      p.body[3]=1;p.body[5]='D';p.body[6]='i';queue(p);
    }
@@ -501,7 +595,7 @@ index 30a5039..d923e8c 100644
    }
    bool claim(uint8_t seat,uint32_t now=0){
      // Lobby event 4's second byte is the active player, not a game-start flag.
-@@ -193,8 +244,11 @@ struct Client {
+@@ -193,8 +262,11 @@ struct Client {
      if(phase==Discover||phase==Lost||p.sessionKey!=key||p.senderId==id)return false;
      const bool fromHost=p.senderId==host;
      if(phase==Joining){
@@ -514,7 +608,7 @@ index 30a5039..d923e8c 100644
        if(recovering&&p.body[2]&&p.body[2]!=(1u<<desiredSeat)){resumeConflict=true;phase=Lost;count=head=tail=0;return false;}
        phase=Joined;stamp=p.sequence;for(unsigned i=0;i<5;++i)context[i]=p.context[i];
        lastHost=lastHello=now;hello();
-@@ -207,6 +261,7 @@ struct Client {
+@@ -207,6 +279,7 @@ struct Client {
        if(seat>=seats||(!fromHost&&owner[seat]!=p.senderId)||len>(deck?27u:15u)||part>(deck?5u:2u))return false;
        char* text=deck?seatDecks[seat]:seatNames[seat];
        if(!part)for(unsigned i=0;i<(deck?28u:16u);++i)text[i]=0;
@@ -522,7 +616,7 @@ index 30a5039..d923e8c 100644
        for(unsigned i=0;i<5&&part*5+i<len;++i)text[part*5+i]=char(p.body[2+i]);text[len]=0;return true;
      }
      if(fromHost){
-@@ -283,6 +338,29 @@ struct Client {
+@@ -283,6 +356,29 @@ struct Client {
        commanderCount[source]=n;wantCommanders();return true;
      }
      // Soul Dial's allocator is shared across domains (0x4207e2f8), not
@@ -543,7 +637,7 @@ index 30a5039..d923e8c 100644
 +    if(p.type==19&&fromHost&&((p.flags&7)==2||(p.flags&7)==3)&&!(p.flags&8)&&p.sequence==stamp&&
 +       p.context[0]==context[0]&&p.context[1]==context[1]&&p.context[2]==context[2]){
 +      const unsigned seat=p.body[0],type=p.body[1],ref=p.body[2];const uint16_t rev=le16(p.body+3);const int value=int16_t(le16(p.body+5));
-+      if((p.flags&7)==3&&(type!=20||ref!=255))return false;
++      if((p.flags&7)==3&&(!sharedType(type)||ref!=255))return false;
 +      if(!validReference(seat,type,ref)||value<0||value>999)return false;
 +      Counter* found=counterFor(seat,type,ref);if(!found)return false;
 +      if(found->known&&(!rev||int16_t(rev-found->revision)<=0))return false;
@@ -552,7 +646,25 @@ index 30a5039..d923e8c 100644
      // per-counter. Initial timer/metadata revisions can already exceed an
      // untouched life domain. Learn them, including summaries, before editing.
      const unsigned kind=p.flags&7;
-@@ -383,41 +461,52 @@ struct Client {
+@@ -345,7 +441,7 @@ struct Client {
+     if((p.type==16||p.type==17||p.type==18||p.type==20)&&((p.flags&7)==2||(p.flags&7)==3)){
+       const unsigned seat=p.body[0],type=p.body[1];const uint16_t rev=le16(p.body+3);
+       const bool absolute=p.type==18||p.type==20;
+-      if(kind==3&&(type!=20||p.body[2]!=255))return false;
++      if(kind==3&&(!sharedType(type)||p.body[2]!=255))return false;
+       Counter* found=counterFor(seat,type,p.body[2]);
+       if(!found||(!rev&&!(fromHost&&absolute))||(p.flags&8))return false;
+       // Existing Soul peers may edit another seat's counters. Do not equate
+@@ -375,7 +471,7 @@ struct Client {
+     if(!managedRoom||phase!=Joined||!started||recovering||selected<0||owner[selected]!=id||!uuidKnown||(turnEnabled&&!turnKnown))return false;
+     for(unsigned t=0;t<seats;++t){if(!owner[t]||!known[t]||!lifeReady[t]||!poison[t].known||!commander[t].known)return false;
+       for(unsigned source=0;source<seats;++source){if(source!=t&&!commanderFrom[t][source].known)return false;if(!partnerFrom[t][source].known)return false;}
+-      for(unsigned i=0;i<ExtraCount;++i)if(!extraFor(t,i).known)return false;
++      for(unsigned i=0;i<CoreExtras;++i)if(!extraFor(t,i).known)return false;
+     }return true;
+   }
+   bool changeCounter(bool isCommander,int delta,uint32_t now){
+@@ -383,41 +479,54 @@ struct Client {
    }
    bool changeTrackedCounter(unsigned type,int delta,uint32_t now){return changeCounterFrom(type,type==10?unsigned(selected):255,delta,now);}
    bool changeCounterFrom(unsigned type,unsigned reference,int delta,uint32_t now,bool coupled=true){
@@ -564,28 +676,33 @@ index 30a5039..d923e8c 100644
 +  bool changeCounterSeat(unsigned seat,unsigned type,unsigned reference,int delta,uint32_t now,bool coupled=true){
      if(phase!=Joined||recovering||selected<0||owner[selected]!=id||!started||count>4||!delta)return false;
 -    Counter* found=counterFor(selected,type,reference);if(!found)return false;
-+    if(type==20)seat=0;
++    if(sharedType(type))seat=0;
 +    if(seat>=seats)return false;
 +    Counter* found=counterFor(seat,type,reference);if(!found)return false;
      const bool isCommander=type==10&&coupled;Counter& counter=*found;
      // Setup/snapshot synchronization establishes a baseline automatically.
-     // Never overwrite an unknown counter with an assumed zero.
+-    // Never overwrite an unknown counter with an assumed zero.
 -    if(!counter.known||(isCommander&&(!known[selected]||!lifeReady[selected])))return false;
-+    if(!counter.known||(isCommander&&(!known[seat]||!lifeReady[seat])))return false;
++    // Never overwrite an unknown counter with an assumed zero. An optional
++    // counter nobody has added yet is absent, which the native UI shows as 0.
++    if(!counter.known&&optionalType(type)){counter.value=0;counter.reference=uint8_t(reference);}
++    else if(!counter.known||(isCommander&&(!known[seat]||!lifeReady[seat])))return false;
      const int next=int(counter.value)+delta;
-     if(next<0||next>999)return false;
+-    if(next<0||next>999)return false;
 -    const int adjusted=int(life[selected])-delta;
++    if(next<0||next>(toggleType(type)?1:999))return false;
 +    const int adjusted=int(life[seat])-delta;
      if(isCommander&&(adjusted<-999||adjusted>999))return false;
 -    Packet p=base(16,isCommander?130:type==20?3:2);p.body[0]=type==20?0:selected;
-+    Packet p=base(16,isCommander?130:type==20?3:2);p.body[0]=uint8_t(seat);
++    Packet p=base(16,isCommander?130:sharedType(type)?3:2);p.body[0]=uint8_t(seat);
      p.body[1]=type;p.body[2]=counter.reference;
      uint16_t rev=nextRevision();
      put16(p.body+3,rev);put16(p.body+5,uint16_t(next));put16(p.body+7,uint16_t(counter.value));
      if(!queue(p))return false;
      p.type=17;rev=nextRevision();put16(p.body+3,rev);
-     queue(p);queue(p);queue(p);counter.value=next;counter.revision=rev;
+-    queue(p);queue(p);queue(p);counter.value=next;counter.revision=rev;
 -    if(isCommander)life[selected]=adjusted;
++    queue(p);queue(p);queue(p);counter.value=next;counter.revision=rev;counter.known=true;
 +    if(isCommander)life[seat]=adjusted;
      lastWrite=now;return true;
    }
@@ -617,7 +734,7 @@ index 30a5039..d923e8c 100644
      }
      if(phase==Joined){
        if(uint32_t(now-lastHost)>12000){hostMissing=true;if(!(started&&!recovering&&livePeers(now))){phase=Lost;count=head=tail=0;return;}}
-@@ -448,6 +537,7 @@ struct Client {
+@@ -448,6 +557,7 @@ struct Client {
            if(queue(p)){++extraAttempts[i];extraAt[i]=now;askedExtra=true;}
          }
          if(askedExtra){extraResyncAt=now;extraResyncPending=true;}
@@ -625,7 +742,7 @@ index 30a5039..d923e8c 100644
          if(counterResyncPending&&uint32_t(now-counterSetupAt)>=300&&count<8){
            // Explicit forced full-resync marker from the vendor sender/receiver.
            // This retrieves legacy counter state even before a domain record exists.
-@@ -469,6 +559,9 @@ struct Client {
+@@ -469,6 +579,9 @@ struct Client {
          }
        }
        if(started&&uint32_t(now-lastRepair)>=1000){
@@ -635,7 +752,7 @@ index 30a5039..d923e8c 100644
          for(unsigned seat=0;seat<seats;++seat)if(!lifeReady[seat]&&repairAttempts[seat]<4&&count<8){
            // Captured DOMAIN_REPAIR_REQUEST: key, current revision/value,
            // zero reserved suffix. Read-only request; never changes host life.
-@@ -483,6 +576,8 @@ struct Client {
+@@ -483,6 +596,8 @@ struct Client {
          else {Packet p=base(12,1);p.body[0]=claiming;if(queue(p)){++claimAttempts;claimAt=now;}}
        }
        if(uint32_t(now-lastHello)>=2000){hello();lastHello=now;}
@@ -645,7 +762,7 @@ index 30a5039..d923e8c 100644
    }
  };
 diff --git a/src/compat/SoulDialHost.h b/src/compat/SoulDialHost.h
-index 81b5343..5a4355f 100644
+index 81b5343..cca52ad 100644
 --- a/src/compat/SoulDialHost.h
 +++ b/src/compat/SoulDialHost.h
 @@ -6,7 +6,9 @@
@@ -659,6 +776,15 @@ index 81b5343..5a4355f 100644
    uint32_t coordinatorId=0;
    uint32_t wireId(const Client& c)const{return coordinatorId?coordinatorId:c.id;}
    Peer peers[3]{};
+@@ -44,7 +46,7 @@ struct Host {
+     put16(c.context,uint16_t(entropy)?uint16_t(entropy):1);c.context[2]=1;put16(c.context+3,1);serial=uint16_t(entropy^id);
+     for(unsigned i=0;i<seats;++i){c.life[i]=life;c.known[i]=c.lifeReady[i]=true;lastCommanderRef[i]=i;
+       c.seedCounter(i,0,255,0);c.seedCounter(i,10,i,0);
+-      for(unsigned n=0;n<Client::ExtraCount;++n)c.seedCounter(i,Client::extraType(n),255,0);
++      for(unsigned n=0;n<Client::CoreExtras;++n)c.seedCounter(i,Client::extraType(n),255,0);
+       for(unsigned source=0;source<seats;++source){incoming[i][source].known=true;incoming[i][source].reference=source;c.seedCounter(i,10,source+6,0);}
+       names[i][0]='S';names[i][1]='e';names[i][2]='a';names[i][3]='t';names[i][4]=' ';names[i][5]='1'+i;nameLength[i]=6;
+     }
 @@ -74,8 +76,11 @@ struct Host {
    }
    bool canStart(const Client& c,uint32_t now)const{
@@ -705,7 +831,7 @@ index 81b5343..5a4355f 100644
    bool sameEpoch(const Client& c,const Packet& p)const{return p.context[0]==c.context[0]&&p.context[1]==c.context[1]&&p.context[2]==c.context[2];}
    bool ackQueued(const Client& c,const Packet& p)const{
      for(unsigned n=0;n<c.count;++n){const auto& q=c.outgoing[(c.tail+n)%8];
-@@ -153,13 +172,13 @@ struct Host {
+@@ -153,24 +172,25 @@ struct Host {
      }return false;
    }
    bool setPartner(Client& c,unsigned source,bool enabled){
@@ -721,7 +847,21 @@ index 81b5343..5a4355f 100644
      auto* tracked=type==254?nullptr:counter(c,seat,type,ref);
      if(type!=254&&!tracked)return false;
      const int previous=type==254?c.life[seat]:tracked->value,next=previous+delta;
-@@ -184,12 +203,14 @@ struct Host {
+     const int life=type==10&&coupled?c.life[seat]-delta:type==254?next:c.life[seat];
+     if(next<(type==254?-999:0)||next>999||life<-999||life>999)return false;
+-    const uint16_t rev=c.nextRevision();Packet p=base(c,17,type==254?1:type==10&&coupled?130:type==20?3:2);
++    if(type!=254&&Client::toggleType(type)&&next>1)return false;
++    const uint16_t rev=c.nextRevision();Packet p=base(c,17,type==254?1:type==10&&coupled?130:Client::sharedType(type)?3:2);
+     p.body[0]=seat;p.body[1]=type==254?0:type;p.body[2]=type==254?0:ref;
+     put16(p.body+3,rev);put16(p.body+5,uint16_t(next));put16(p.body+7,uint16_t(previous));
+     if(!c.queue(p))return false;
+     if(type==254){c.life[seat]=next;c.revision[seat]=rev;}
+-    else {tracked->value=next;tracked->revision=rev;if(type==10){lastCommanderRef[seat]=ref;c.life[seat]=life;c.revision[seat]=rev;}}
++    else {tracked->value=next;tracked->revision=rev;tracked->known=true;if(type==10){lastCommanderRef[seat]=ref;c.life[seat]=life;c.revision[seat]=rev;}}
+     revision(c);requestSnapshot();return true;
+   }
+   bool receive(Client& c,const Packet& p,uint32_t now){
+@@ -184,12 +204,14 @@ struct Host {
        if(!who){if(c.started||!freeSeats(c)){reject(c,p.senderId);return false;}for(auto& candidate:peers)if(!candidate.id){who=&candidate;break;}}
        if(!who){reject(c,p.senderId);return false;}
        if(c.count==8)return false;
@@ -737,7 +877,7 @@ index 81b5343..5a4355f 100644
      if(p.type==1||p.type==24)return true;
      if(p.type==12&&p.flags==8){if(p.body[0]>=c.seats||(p.body[1]!=1&&p.body[1]!=2)||!ownedMask(c,p.senderId))return false;for(unsigned i=2;i<9;++i)if(p.body[i])return false;return setPartner(c,p.body[0],p.body[1]==2);}
      if(p.type==8){ // An explicit client departure frees a lobby seat only.
-@@ -198,7 +219,10 @@ struct Host {
+@@ -198,7 +220,10 @@ struct Host {
      }
      if(p.type==12&&p.flags==1){
        const unsigned seat=p.body[0];if(c.started||seat>=c.seats||seat==0||(c.owner[seat]&&c.owner[seat]!=p.senderId))return false;
@@ -749,7 +889,7 @@ index 81b5343..5a4355f 100644
        c.owner[seat]=p.senderId;revision(c);requestSnapshot();return true;
      }
      if(p.type==13&&((p.flags&15)==1||(p.flags&15)==2)){
-@@ -214,7 +238,8 @@ struct Host {
+@@ -214,7 +239,8 @@ struct Host {
      if(!c.started)return false;
      if(p.type==11&&p.flags==32){
        if(!c.turnEnabled)return false;
@@ -759,7 +899,7 @@ index 81b5343..5a4355f 100644
           p.body[0]!=c.seats||p.body[1]!=c.activePlayer||(who->passed&&int16_t(le16(p.context+3)-who->lastPassRevision)<=0))return false;
        // The legacy suffix is the request clock. Confirm ABOVE it so native
        // peers do not discard a valid Didget pass as an older global record.
-@@ -223,7 +248,7 @@ struct Host {
+@@ -223,7 +249,7 @@ struct Host {
      }
      if(p.type==11&&p.flags==16){
        const unsigned seat=p.body[4],type=p.body[3],ref=p.body[2];
@@ -768,15 +908,69 @@ index 81b5343..5a4355f 100644
        requestSnapshot();return true; // Existing known zero/nonzero baselines; never write zero.
      }
      if(p.type!=16&&p.type!=17)return false;
-@@ -261,7 +286,7 @@ struct Host {
-     if(kind==3&&(p.body[1]!=20||p.body[2]!=255))return false;
+@@ -258,11 +284,11 @@ struct Host {
+       turnNotifyPending=true;notifyTurn(c,now);revision(c);requestSnapshot();return true;
+     }
+     if(c.count>=8)return false;
+-    if(kind==3&&(p.body[1]!=20||p.body[2]!=255))return false;
++    if(kind==3&&(!Client::sharedType(p.body[1])||p.body[2]!=255))return false;
      int value=int16_t(le16(p.body+5));if(value<-999||value>999)return false;
      Client::Counter* tracked=nullptr;
 -    if(kind==1){if(p.body[1]||p.body[2]||!ownedMask(c,p.senderId)||!c.owner[seat])return false;
+-    }else if(kind==2||kind==3){tracked=counter(c,seat,p.body[1],p.body[2]);if(!tracked||value<0||
 +    if(kind==1){if(p.body[1]||p.body[2]||!ownedMask(c,p.senderId))return false;
-     }else if(kind==2||kind==3){tracked=counter(c,seat,p.body[1],p.body[2]);if(!tracked||value<0||
++    }else if(kind==2||kind==3){tracked=counter(c,seat,p.body[1],p.body[2]);if(!tracked||value<0||(Client::toggleType(p.body[1])&&value>1)||
        !ownedMask(c,p.senderId))return false;
      }else return false;
+     const uint16_t storedRevision=kind==1?c.revision[seat]:tracked->revision;
+@@ -299,11 +325,16 @@ struct Host {
+     for(unsigned seat=0;seat<c.seats;++seat){
+       hashNumber(hash,uint16_t(c.life[seat]),2);hashNumber(hash,0,4);hashByte(hash,c.commanderCount[seat]);hashNumber(hash,c.owner[seat],4);
+       if(c.owner[seat]){hashText(hash,names[seat],15);hashText(hash,decks[seat],27);}
+-      const unsigned total=c.started?10+2*c.seats:0;hashByte(hash,total);uint32_t sum=0;
+-      for(unsigned i=0;i<total;++i){const unsigned type=i==0?0:i==1?1:i==2?2:i==3?20:i<10?i+7:10,ref=type==10?(i-10<c.seats?i-10:i-10-c.seats+6):255;
+-        const auto* found=counter(c,seat,type,ref);uint32_t counterHash=0x811c9dc5u;
++      // The native seat list: the core set once started, then every optional
++      // counter someone added. Entries are summed, so order does not matter.
++      const unsigned core=c.started?10+2*c.seats:0;unsigned total=core;
++      if(c.started)for(unsigned n=Client::CoreExtras;n<Client::ExtraCount;++n)total+=c.extraFor(seat,n).known;
++      hashByte(hash,total);uint32_t sum=0;
++      for(unsigned i=0;i<core+Client::ExtraCount-Client::CoreExtras;++i){
++        const unsigned type=i>=core?Client::extraType(Client::CoreExtras+i-core):i==0?0:i==1?1:i==2?2:i==3?20:i<10?i+7:10,ref=type==10?(i-10<c.seats?i-10:i-10-c.seats+6):255;
++        const auto* found=counter(c,seat,type,ref);if(i>=core&&(!c.started||!found->known))continue;uint32_t counterHash=0x811c9dc5u;
+         hashByte(counterHash,type);hashByte(counterHash,ref);hashNumber(counterHash,uint16_t(found->value),2);
+-        hashByte(counterHash,found->value?1:0);hashByte(counterHash,type==20?5:1);sum+=counterHash;
++        hashByte(counterHash,found->value?1:0);hashByte(counterHash,Client::typeMode(type));sum+=counterHash;
+       }hashNumber(hash,sum,4);
+     }const uint16_t folded=uint16_t(hash)^uint16_t(hash>>16);return folded?folded:1;
+   }
+@@ -313,7 +344,8 @@ struct Host {
+   // duplicate read-only resync requests cannot endlessly postpone completion.
+   bool emitSnapshot(Client& c,uint32_t now){
+     if(!snapshot||c.count>=4)return false;
+-    const unsigned perSeat=c.started?35+4*c.seats:15;
++    constexpr unsigned optional=Client::ExtraCount-Client::CoreExtras;
++    const unsigned perSeat=c.started?35+4*c.seats+2*optional:15;
+     const unsigned tail=7+c.seats*perSeat,end=tail+5;Packet p{};const unsigned at=cursor;
+     if(at==0)p=roomEvent(c,4);
+     else if(at==1)p=roomEvent(c,5);
+@@ -337,11 +369,13 @@ struct Host {
+         p=base(c,13,uint8_t((deck?2:1)|(part<<4)));p.body[0]=seat;p.body[1]=deck?deckLength[seat]:nameLength[seat];
+         for(unsigned i=0;i<5&&part*5+i<p.body[1];++i)p.body[2+i]=deck?decks[seat][part*5+i]:names[seat][part*5+i];
+       }else {
+-        const unsigned which=(item-15)/2;const bool legacy=((item-15)%2)==0;
+-        const unsigned type=which==0?0:which==1?1:which==2?2:which==3?20:which<10?which+7:10,ref=type==10?(which-10<c.seats?which-10:which-10-c.seats+6):255;
++        const unsigned which=(item-15)/2,core=10+2*c.seats;const bool legacy=((item-15)%2)==0;
++        const unsigned type=which>=core?Client::extraType(Client::CoreExtras+which-core):which==0?0:which==1?1:which==2?2:which==3?20:which<10?which+7:10,ref=type==10?(which-10<c.seats?which-10:which-10-c.seats+6):255;
+         const auto* found=counter(c,seat,type,ref);
++        // Optional counters nobody added are absent, not zero; shared ones go once.
++        if(which>=core&&(!found->known||(Client::sharedType(type)&&seat))){++cursor;return emitSnapshot(c,now);}
+         if(legacy){p=base(c,10,found->value?32:0);p.body[2]=ref;p.body[3]=type;p.body[4]=seat;put16(p.body+5,uint16_t(found->value));}
+-        else {p=base(c,20,type==20?3:2);p.body[0]=type==20?0:seat;p.body[1]=type;p.body[2]=ref;put16(p.body+3,found->revision);put16(p.body+5,uint16_t(found->value));}
++        else {p=base(c,20,Client::sharedType(type)?3:2);p.body[0]=Client::sharedType(type)?0:seat;p.body[1]=type;p.body[2]=ref;put16(p.body+3,found->revision);put16(p.body+5,uint16_t(found->value));}
+       }
+     }
+     if(!c.queue(p))return false;if(++cursor>=end){snapshot=false;cursor=0;}return true;
 diff --git a/src/compat/SoulDialProtocol.h b/src/compat/SoulDialProtocol.h
 index 2afdea8..c8094a8 100644
 --- a/src/compat/SoulDialProtocol.h
@@ -856,6 +1050,18 @@ index 0000000..53ea591
 + CHECK(!b.adjustSeat(3,1,now)&&!b.adjustSeat(9,1,now));
 + return 0;
 +}
+diff --git a/tests/core_host.cpp b/tests/core_host.cpp
+index 7924c7e..3cc0119 100644
+--- a/tests/core_host.cpp
++++ b/tests/core_host.cpp
+@@ -60,6 +60,6 @@ extern "C" int run(){
+  Packet life=request(20,1,10,c);life.body[0]=0;put16(life.body+3,32);put16(life.body+5,37);CHECK(client.receive(life,210));
+  Packet counter=request(17,130,10,c);counter.body[0]=0;counter.body[1]=10;counter.body[2]=0;put16(counter.body+3,31);put16(counter.body+5,3);CHECK(client.receive(counter,211)&&client.life[0]==37);
+  // Snapshot cursor and queues remain bounded under repeated requests/edits.
+- for(unsigned n=0;n<20000;++n){h.requestSnapshot();h.tick(c,n*20+1000);CHECK(c.count<=8);Packet out;c.pop(out);CHECK(h.cursor<7+4*31+5);}
++ for(unsigned n=0;n<20000;++n){h.requestSnapshot();h.tick(c,n*20+1000);CHECK(c.count<=8);Packet out;c.pop(out);CHECK(h.cursor<7+c.seats*(35+4*c.seats+2*(Client::ExtraCount-Client::CoreExtras))+5);}
+  return 0;
+ }
 diff --git a/tests/counters.cpp b/tests/counters.cpp
 new file mode 100644
 index 0000000..8c90b10
@@ -1139,6 +1345,94 @@ index 0000000..95ebb7d
 +   Client q;CHECK(q.resume(self,nativeHost,0x5a1f,0x1595,term,0,30000,4));while(q.pop(o)){}
 +   Packet other=adm;other.context[0]^=0x55;CHECK(!q.receive(other,30100)&&q.phase!=Client::Joined);}
 +  return 0;
++}
+diff --git a/tests/optional_counters.cpp b/tests/optional_counters.cpp
+new file mode 100644
+index 0000000..00d2c15
+--- /dev/null
++++ b/tests/optional_counters.cpp
+@@ -0,0 +1,82 @@
++// SPDX-License-Identifier: MIT
++// Optional native counters (674f32b9 descriptor table): absent until added,
++// on/off types clamp to 1, Monarch/Initiative have one holder, Day/Night is
++// shared, and a host's state hash/snapshot covers only counters that exist.
++#include "OpenLifeCounterMultiplayer.h"
++#define CHECK(x) do{if(!(x))return __LINE__;}while(0)
++using namespace OpenLifeCounter;
++using SoulDialProtocol::Client;
++struct Frame {uint8_t b[52];unsigned n,from;};
++Frame frames[512];unsigned head=0,tail=0,count=0;
++bool tx(const uint8_t* b,size_t n,void* tag){
++  unsigned from=unsigned(reinterpret_cast<uintptr_t>(tag));
++  if(count==512)return false;auto& f=frames[head];f.n=n;f.from=from;
++  for(unsigned i=0;i<n;++i)f.b[i]=b[i];head=(head+1)%512;++count;return true;
++}
++Session a(101,tx,reinterpret_cast<void*>(0)),b(102,tx,reinterpret_cast<void*>(1)),c(103,tx,reinterpret_cast<void*>(2));
++Session* nodes[]={&a,&b,&c};uint32_t now=100;
++void pump(unsigned duration){for(unsigned i=0;i<duration;i+=20){now+=20;
++ for(auto* s:nodes)s->tick(now);
++ unsigned budget=512;while(count&&budget--){Frame f=frames[tail];tail=(tail+1)%512;--count;
++  for(unsigned s=0;s<3;++s)if(s!=f.from)nodes[s]->receive(f.b,f.n,now,true);}
++}}
++extern "C" int run(){
++ // Type table round trip; core types keep their slots.
++ for(unsigned i=0;i<Client::ExtraCount;++i)CHECK(Client::extraIndex(Client::extraType(i))==int(i));
++ CHECK(Client::extraIndex(1)==1&&Client::extraIndex(16)==8&&Client::extraIndex(20)==0);
++ CHECK(Client::extraIndex(0)<0&&Client::extraIndex(10)<0&&Client::extraIndex(19)<0);
++ CHECK(Client::typeMode(Monarch)==10&&Client::typeMode(DayNight)==12&&Client::typeMode(Ascend)==8&&Client::typeMode(Storm)==5&&Client::typeMode(Treasure)==1);
++ CHECK(Client::exclusiveType(Initiative)&&!Client::exclusiveType(DayNight)&&Client::sharedType(DayNight));
++
++ CHECK(a.host(3,0x8428,40,true,77,now));
++ auto announcement=a.coordinator.announce(a.state,now);
++ CHECK(b.join(announcement,now)&&c.join(announcement,now));pump(2000);
++ CHECK(b.claim(1,now)&&c.claim(2,now));pump(6000);
++ CHECK(a.start(now));pump(10000);
++ // Nothing optional exists yet, and the core state is complete without it.
++ for(unsigned s=0;s<3;++s){CHECK(!a.counter(s,Treasure)->known&&!b.counter(s,Monarch)->known);}
++ CHECK(b.state.countersReady()&&!b.state.extrasTimedOut(now));
++ const uint16_t before=a.coordinator.stateHash(a.state);
++
++ // A peer adds Treasure to another seat: everyone learns it, the hash moves.
++ CHECK(b.adjustCounter(2,Treasure,2,now));pump(3000);
++ CHECK(a.counter(2,Treasure)->known&&a.counter(2,Treasure)->value==2&&c.counter(2,Treasure)->value==2);
++ CHECK(!a.counter(1,Treasure)->known);
++ CHECK(a.coordinator.stateHash(a.state)!=before);
++
++ // On/off types never go above 1 (peer and coordinator).
++ CHECK(b.adjustCounter(1,Ascend,1,now));pump(3000);CHECK(a.counter(1,Ascend)->value==1);
++ CHECK(!b.adjustCounter(1,Ascend,1,now));CHECK(!a.adjustCounter(1,Ascend,1,now));
++ CHECK(!c.adjustCounter(2,KnockedOut,2,now));
++
++ // Monarch moves: taking it clears the previous holder.
++ CHECK(b.adjustCounter(1,Monarch,1,now));pump(3000);
++ CHECK(a.counter(1,Monarch)->value==1&&c.counter(1,Monarch)->value==1);
++ CHECK(c.adjustCounter(2,Monarch,1,now));pump(3000);
++ CHECK(a.counter(2,Monarch)->value==1&&a.counter(1,Monarch)->value==0&&b.counter(1,Monarch)->value==0&&b.counter(2,Monarch)->value==1);
++ CHECK(a.adjustCounter(0,Initiative,1,now));pump(3000);
++ CHECK(a.adjustCounter(1,Initiative,1,now));pump(3000);
++ CHECK(b.counter(0,Initiative)->value==0&&b.counter(1,Initiative)->value==1&&c.counter(1,Initiative)->value==1);
++
++ // Day/Night is shared: an edit on any seat lands on seat 0.
++ CHECK(c.adjustCounter(2,DayNight,1,now));pump(3000);
++ CHECK(a.counter(0,DayNight)->value==1&&b.counter(1,DayNight)->value==1&&a.counter(2,DayNight)->value==1);
++
++ // A late joiner's full snapshot carries the counters that exist.
++ const uint16_t settled=a.coordinator.stateHash(a.state);
++ b.state.counterFor(2,Treasure,255)->known=false;b.state.counterFor(2,Treasure,255)->revision=0;
++ b.state.counterFor(0,DayNight,255)->known=false;b.state.counterFor(0,DayNight,255)->revision=0;
++ a.coordinator.requestSnapshot();pump(12000);
++ CHECK(b.counter(2,Treasure)->known&&b.counter(2,Treasure)->value==2&&b.counter(0,DayNight)->value==1);
++ CHECK(a.coordinator.stateHash(a.state)==settled);
++
++ // A native host's repair sweep (19/kind 2) seeds an optional counter.
++ Client j;j.phase=Client::Joined;j.id=20;j.host=10;j.key=0x8428;j.stamp=7;j.seats=4;j.context[0]=1;j.context[1]=2;j.context[2]=3;j.selected=0;j.owner[0]=20;
++ Packet r{};r.type=19;r.flags=2;r.senderId=10;r.sessionKey=0x8428;r.sequence=7;r.context[0]=1;r.context[1]=2;r.context[2]=3;
++ r.body[0]=3;r.body[1]=Radiation;r.body[2]=255;r.body[3]=4;r.body[5]=6;
++ CHECK(j.receive(r,100)&&j.counterFor(3,Radiation,255)->known&&j.counterFor(3,Radiation,255)->value==6);
++ // Never asked for: table baselines only cover the core set.
++ for(unsigned seat=0;seat<4;++seat)for(unsigned slot=0;slot<Client::TableSlots;++slot){unsigned type,ref;
++   if(j.tableSlot(seat,slot,type,ref))CHECK(!Client::optionalType(type));}
++ return 0;
 +}
 diff --git a/tests/unowned.cpp b/tests/unowned.cpp
 new file mode 100644

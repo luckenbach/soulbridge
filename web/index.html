@@ -85,6 +85,7 @@ body.sheet-open #sheetBack{display:block}body.sheet-open #sheet{transform:none}
 #link{position:sticky;top:0;z-index:4;background:var(--card2);color:var(--mut);border-radius:12px;padding:8px 12px;margin-bottom:10px;font-size:14px;text-align:center}
 #banner{display:none;background:var(--warn);color:#2a1a00;border-radius:12px;padding:12px;margin-bottom:12px;font-weight:600}
 .ro .act,.ro button.act{display:none!important}
+.tag.mark{background:#f5c54233;color:#a77400}
 .hidden{display:none!important}
 </style>
 </head>
@@ -112,6 +113,7 @@ body.sheet-open #sheetBack{display:block}body.sheet-open #sheet{transform:none}
 <section><div class="row" style="margin-bottom:10px"><div><h2 style="margin:0">Room <span id="rcode"></span></h2><div id="rstate" class="hint" style="margin:2px 0 0"></div></div>
 <button class="fit act bad" id="leave">Leave</button></div>
 <div class="bar" id="gamebar"><div class="chip" id="stormChip">Storm <button class="act" data-storm="-1">−</button><span class="v" id="storm">0</span><button class="act" data-storm="1">+</button></div>
+<button class="chip act" id="dayNight" style="width:auto;padding:0 14px">☀ Day</button>
 <span class="pill clock" id="clock"></span></div>
 <div id="seats" class="grid"></div>
 <div class="hint" id="tapHint">Tap a player for counters, mana and commander damage.</div>
@@ -213,6 +215,8 @@ function renderRoom(){
   $('gamebar').classList.toggle('hidden',!S.started);
   $('storm').textContent=S.storm>=0?S.storm:'…';
   document.querySelectorAll('[data-storm]').forEach(b=>b.disabled=!canEdit()||S.storm<0||(b.dataset.storm<0&&S.storm<=0));
+  // Day/Night is room-wide and absent (day) until someone sets it.
+  $('dayNight').textContent=S.dn>0?'☾ Night':'☀ Day';$('dayNight').disabled=!canEdit();
   tickClock();
   const turnSeat=S.started&&S.turnOn&&S.turnKnown?S.active:-1;
   $('seats').innerHTML=seats.map((x,i)=>{
@@ -221,7 +225,7 @@ function renderRoom(){
     const tags=(x.me?'<span class="tag me">'+(ctl?'you':'player')+'</span>':'')+(x.host?'<span class="tag">host'+(x.sh>1?' dial':'')+'</span>':(x.sh>1?'<span class="tag">shared dial</span>':''))+(free&&S.started?'<span class="tag">no device</span>':'')+(i===turnSeat?'<span class="tag t">turn</span>':'')+(out?'<span class="tag out">out</span>':'');
     const canClaim=joined&&free&&S.sel<0&&S.claiming<0&&!S.started;
     const mc=maxCmd(x);
-    const badges=!S.started?'':'<div class="badges">'+(x.p>0?'<span class="tag psn">☠ '+x.p+'</span>':'')+(mc>0?'<span class="tag cmd">⚔ '+mc+'</span>':'')+(x.e>0?'<span class="tag">⚡ '+x.e+'</span>':'')+(x.pc===2?'<span class="tag">partner</span>':'')+'</div>';
+    const badges=!S.started?'':'<div class="badges">'+(x.p>0?'<span class="tag psn">☠ '+x.p+'</span>':'')+(mc>0?'<span class="tag cmd">⚔ '+mc+'</span>':'')+(x.e>0?'<span class="tag">⚡ '+x.e+'</span>':'')+(x.pc===2?'<span class="tag">partner</span>':'')+MARKS.map(m=>opt(x,m[0])>0?'<span class="tag mark">'+m[2]+'</span>':'').join('')+'</div>';
     return '<div class="seat'+(i===turnSeat?' turn':'')+(out?' out':'')+'" data-seat="'+i+'">'+
       '<div class="tags">'+tags+'</div><div class="nm">'+esc(nm)+'</div><div class="sub">'+(free?'Seat '+(i+1):esc(x.d||'Seat '+(i+1)))+'</div>'+
       (open?(canClaim?'<button class="pri act" data-claim="'+i+'">Claim</button>':S.claiming===i?'<div class="sub" style="margin-top:auto">Claiming…</div>':''):
@@ -238,6 +242,13 @@ function renderRoom(){
   $('start').classList.toggle('hidden',!S.coord||S.started);
   $('start').disabled=!seats.some((x,i)=>i>0&&x.o!==FREE);
 }
+// Optional native counters: seat "ox" order (main.cpp OptionalSeat) -> wire type.
+// -1 means nobody added it to that seat, which the Dial shows as 0 / off.
+const OPT={treasure:3,radiation:4,food:21,tax:9,shield:17,monarch:5,initiative:6,ascend:7,ko:18};
+const OPTKEYS=['treasure','radiation','food','tax','shield','monarch','initiative','ascend','ko'];
+function opt(x,k){const v=x.ox?x.ox[OPTKEYS.indexOf(k)]:-1;return v>0?v:0}
+const OPTCTR=[['treasure','Treasure',''],['food','Food',''],['radiation','Radiation',''],['tax','Commander tax',''],['shield','Shield','']];
+const MARKS=[['monarch','Monarch','👑 Monarch','One player at a time'],['initiative','Initiative','◆ Initiative','One player at a time'],['ascend',"City's blessing",'✦ Blessing',''],['ko','K.O','K.O','']];
 function ctrRow(label,sub,v,cmd,warnAt){
   const ok=canEdit()&&v>=0;
   return '<div class="ctr'+(warnAt&&v>=warnAt?' warn':'')+'"><div class="lbl">'+label+(sub?'<small>'+sub+'</small>':'')+'</div>'+
@@ -254,6 +265,9 @@ function renderSheet(){
   h+=ctrRow('Poison','10 is lethal',x.p,'ctr '+i+' 0',10);
   h+=ctrRow('Energy','',x.e,'ctr '+i+' 1');
   h+=ctrRow('Experience','',x.x,'ctr '+i+' 2');
+  h+=OPTCTR.map(c=>ctrRow(c[1],c[2],opt(x,c[0]),'ctr '+i+' '+OPT[c[0]])).join('');
+  h+='<h3>Markers</h3>'+MARKS.map(m=>{const on=opt(x,m[0])>0;
+    return '<label class="switch"><span>'+m[1]+(m[3]?'<small class="hint" style="display:block;margin:0">'+m[3]+'</small>':'')+'</span><input type="checkbox" data-mark="'+i+' '+OPT[m[0]]+'"'+(on?' checked':'')+(ed?'':' disabled')+'></label>'}).join('');
   h+='<h3>Mana pool</h3><div class="mana">'+MANA.map((m,k)=>{const v=x.m[k],ok=ed&&v>=0;
     return '<div class="m"><span class="sym" style="background:var('+m[2]+')" title="'+m[1]+'">'+m[0]+'</span><span class="v">'+(v>=0?v:'…')+'</span>'+
       '<div class="b act"><button data-c="ctr '+i+' '+(11+k)+' -1"'+(ok&&v>0?'':' disabled')+'>−</button><button data-c="ctr '+i+' '+(11+k)+' 1"'+(ok?'':' disabled')+'>+</button></div></div>'}).join('')+'</div>';
@@ -276,6 +290,7 @@ function renderSheet(){
   if(x.pc===2)h+='<div class="hint">Partner on: other players\' sheets now have a "from '+esc(seatName(i))+' · B" row for this player\'s second commander.</div>';
   $('sheet').innerHTML=h;
   const sw=$('partnerSw');if(sw)sw.onchange=()=>send('partner '+i+' '+(sw.checked?1:0));
+  $('sheet').querySelectorAll('[data-mark]').forEach(b=>b.onchange=()=>send('ctr '+b.dataset.mark+' '+(b.checked?1:-1)));
   const pf=$('passFor');if(pf)pf.onclick=()=>{if(confirm('Pass the turn for '+seatName(i)+'? This overrides their device.'))send('passfor')};
   $('closeSheet').onclick=closeSheet;
 }
@@ -289,6 +304,7 @@ document.addEventListener('click',e=>{
     send(cmd.dataset.c);return}
   const me=e.target.closest('[data-me]');if(me){if(S&&S.sel>=0)send('life '+S.sel+' '+me.dataset.me);return}
   const st=e.target.closest('[data-storm]');if(st){send('ctr 0 20 '+st.dataset.storm);return}
+  if(e.target.closest('#dayNight')){send('ctr 0 8 '+(S.dn>0?-1:1));return}
   const s=e.target.closest('[data-seat]');if(s&&S&&S.started){const i=+s.dataset.seat;if(S.seat[i])openSheet(i)}
 });
 $('sheetBack').onclick=closeSheet;
