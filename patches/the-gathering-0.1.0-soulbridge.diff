@@ -73,10 +73,10 @@ index 134f7ec..e8713c6 100644
    }
    delay(1);
 diff --git a/src/OpenLifeCounterEspNow.h b/src/OpenLifeCounterEspNow.h
-index c2a99d5..94688b4 100644
+index c2a99d5..c6ce790 100644
 --- a/src/OpenLifeCounterEspNow.h
 +++ b/src/OpenLifeCounterEspNow.h
-@@ -11,11 +11,24 @@ namespace OpenLifeCounter {
+@@ -11,28 +11,50 @@ namespace OpenLifeCounter {
  // The callback only copies bounded frames. All parsing/state runs in poll().
  class EspNowRadio {
  public:
@@ -105,7 +105,27 @@ index c2a99d5..94688b4 100644
      WiFi.setAutoReconnect(false);WiFi.disconnect(false,false);
      if(esp_wifi_set_ps(WIFI_PS_NONE)!=ESP_OK||esp_wifi_set_channel(channel,WIFI_SECOND_CHAN_NONE)!=ESP_OK)return false;
      if(esp_now_init()!=ESP_OK)return false;
-@@ -32,7 +45,7 @@ public:
+-    instance_=this;channel_=channel;esp_now_peer_info_t p{};
++    instance_=this;channel_=channel;esp_wifi_get_mac(WIFI_IF_STA,ownMac_);esp_now_peer_info_t p{};
+     memset(p.peer_addr,255,6);p.ifidx=WIFI_IF_STA;p.channel=0;p.encrypt=false;
+     if(esp_now_add_peer(&p)!=ESP_OK||esp_now_register_recv_cb(onReceive)!=ESP_OK){end();return false;}
+     return true;
+   }
+   void end(){if(instance_==this){esp_now_unregister_recv_cb();esp_now_deinit();instance_=nullptr;}}
++  // Several Sessions may share one radio ("virtual devices", e.g. one per
++  // phone): deviceId(k) gives each its own stable sender id. With loopback on,
++  // every sent frame is also delivered to this radio's other sessions, which
++  // ESP-NOW itself never does for a device's own broadcasts.
++  bool loopback=false;
++  uint32_t deviceId(unsigned k)const{const uint32_t base=deviceId();if(!k||!base)return base;
++    uint32_t id=base^(uint32_t(k)<<20)^(uint32_t(k)*0x9e37u);return id&&id!=base?id:base^0x00f00001u;}
+   uint32_t deviceId()const{uint8_t mac[6];if(esp_wifi_get_mac(WIFI_IF_STA,mac)!=ESP_OK)return 0;
+     uint32_t id=0x44470000u^(uint32_t(mac[2])<<24)^(uint32_t(mac[3])<<16)^(uint32_t(mac[4])<<8)^mac[5];return id?id:1;}
+   static bool send(const uint8_t* b,size_t n,void* context){auto* self=static_cast<EspNowRadio*>(context);
+-    if(!self||instance_!=self)return false;const uint8_t all[6]={255,255,255,255,255,255};return esp_now_send(all,b,n)==ESP_OK;}
++    if(!self||instance_!=self)return false;const uint8_t all[6]={255,255,255,255,255,255};
++    if(self->loopback&&(n==28||n==52))self->enqueue(b,int(n),self->ownMac_,-30);
++    return esp_now_send(all,b,n)==ESP_OK;}
    bool join(Session& s,unsigned index,uint32_t now){
      if(index>=8||!lobbies[index].used||uint32_t(now-lobbies[index].seen)>=15000)return false;
      auto& l=lobbies[index];if(!setChannel(l.channel))return false;
@@ -114,34 +134,59 @@ index c2a99d5..94688b4 100644
    }
    bool restore(Session& s,const SoulDialProtocol::ResumeTicket& t,uint32_t now){
      if(!SoulDialProtocol::validResume(t)||!setChannel(t.channel)||!s.restore(t,now))return false;
-@@ -44,9 +57,12 @@ public:
-   void poll(Session& s,uint32_t now){
+@@ -41,47 +63,73 @@ public:
+   bool ticket(const Session& s,SoulDialProtocol::ResumeTicket& t)const{
+     if(!s.ticket(t))return false;t.channel=channel_;memcpy(t.mac,hostMac_,6);return SoulDialProtocol::validResume(t);}
+   // Discover channels 1..11 only while idle. After joining/hosting stay fixed.
+-  void poll(Session& s,uint32_t now){
++  void poll(Session& s,uint32_t now){Session* one[1]={&s};poll(one,1,now);}
++  // All sessions sharing this radio. Lobbies are observed even while in a
++  // room (the list stays fresh, and a second session can join the same room).
++  void poll(Session* const* list,unsigned n,uint32_t now){
++    bool anyActive=false;for(unsigned i=0;i<n;++i)anyActive|=list[i]&&list[i]->active();
      Frame f;while(pop(f)){
        if(f.length==28){Packet p;if(SoulDialProtocol::decode(f.bytes,f.length,p)!=SoulDialProtocol::Result::Ok)continue;
 -        if(!s.active()&&p.type==2){observeLobby(p,f,now);continue;}
 -        if(!checkBinding(p.senderId,f.mac))continue;
 -        if(!s.isCoordinator()&&p.senderId==s.state.host&&memcmp(f.mac,hostMac_,6))continue;
-+        if(!s.active()){
-+          if(SoulDialProtocol::roomBeacon(p))observeLobby(p,f,now);else observeRoomTraffic(p,f,now);
-+          continue;
-+        }
+-        const bool accepted=s.receive(f.bytes,f.length,now,!memcmp(f.mac,hostMac_,6));
+-        if(accepted&&(s.state.isPeer(p.senderId)||(s.isCoordinator()&&s.coordinator.admitted(p.senderId))))bind(p.senderId,f.mac);
++        if(SoulDialProtocol::roomBeacon(p))observeLobby(p,f,now);else observeRoomTraffic(p,f,now);
 +        if(!checkBinding(p.senderId,f.mac)){++bindingDrops;continue;}
-+        if(!s.isCoordinator()&&p.senderId==s.state.host&&memcmp(f.mac,hostMac_,6)){++hostMacDrops;continue;}
-         const bool accepted=s.receive(f.bytes,f.length,now,!memcmp(f.mac,hostMac_,6));
-         if(accepted&&(s.state.isPeer(p.senderId)||(s.isCoordinator()&&s.coordinator.admitted(p.senderId))))bind(p.senderId,f.mac);
++        for(unsigned i=0;i<n;++i){Session* s=list[i];if(!s||!s->active())continue;
++          if(!s->isCoordinator()&&p.senderId==s->state.host&&memcmp(f.mac,hostMac_,6)){++hostMacDrops;continue;}
++          const bool accepted=s->receive(f.bytes,f.length,now,!memcmp(f.mac,hostMac_,6));
++          if(accepted&&(s->state.isPeer(p.senderId)||(s->isCoordinator()&&s->coordinator.admitted(p.senderId))))bind(p.senderId,f.mac);
++        }
        }else{
-@@ -57,7 +73,9 @@ public:
+         SoulDialProtocol::LeaseFrame lease;
+         if(!SoulDialProtocol::LeaseFrame::decode(f.bytes,f.length,lease)||!checkBinding(lease.sender,f.mac))continue;
+-        if(s.receive(f.bytes,f.length,now,!memcmp(f.mac,hostMac_,6))&&lease.kind==1&&s.lease.coordinator==lease.sender)
+-          memcpy(hostMac_,f.mac,6);
++        for(unsigned i=0;i<n;++i){Session* s=list[i];if(!s||!s->active())continue;
++          if(s->receive(f.bytes,f.length,now,!memcmp(f.mac,hostMac_,6))&&lease.kind==1&&s->lease.coordinator==lease.sender)
++            memcpy(hostMac_,f.mac,6);}
        }
      }
      for(auto& l:lobbies)if(l.used&&uint32_t(now-l.seen)>=15000)l.used=false;
 -    if(!s.active()&&uint32_t(now-hopAt_)>=450){setChannel(channel_>=11?1:channel_+1);hopAt_=now;}
+-    s.tick(now);
 +    // A native in-game host beacons only every ~8 s but sends POWER_TIMING /
 +    // PEER_CAPS more often: dwell on a channel with such traffic.
-+    if(hopping&&!s.active()&&uint32_t(now-hopAt_)>=450&&int32_t(now-holdUntil_)>=0){setChannel(channel_>=11?1:channel_+1);hopAt_=now;}
-     s.tick(now);
++    if(hopping&&!anyActive&&uint32_t(now-hopAt_)>=450&&int32_t(now-holdUntil_)>=0){setChannel(channel_>=11?1:channel_+1);hopAt_=now;}
++    for(unsigned i=0;i<n;++i)if(list[i])list[i]->tick(now);
++  }
++  // A second session joins the room another session is already in (same
++  // host, channel and bindings): no channel change, bindings kept.
++  bool joinSame(Session& s,unsigned index,uint32_t now){
++    if(index>=8||!lobbies[index].used||uint32_t(now-lobbies[index].seen)>=15000)return false;
++    auto& l=lobbies[index];
++    // When another session hosts this room, its frames come from our own MAC.
++    bool none=true;for(unsigned i=0;i<6;++i)none&=!hostMac_[i];if(none)memcpy(hostMac_,l.mac,6);
++    return s.join(l.announcement,now,l.stamp?l.term:nullptr,l.stamp);
    }
    // Host must be on channel 1 before creating a room.
-@@ -65,23 +83,28 @@ public:
+   bool host(Session& s,unsigned seats,uint16_t code,int life,bool turns,uint32_t now){
      if(s.active()||!setChannel(1))return false;clearBindings();memset(hostMac_,0,6);
      return s.host(seats,code,life,turns,esp_random(),now);
    }
@@ -151,30 +196,38 @@ index c2a99d5..94688b4 100644
    bool codeSeen(uint16_t code,uint32_t now)const{for(const auto& l:lobbies)if(l.used&&l.announcement.sessionKey==code&&uint32_t(now-l.seen)<15000)return true;return false;}
  private:
 -  struct Frame{uint8_t bytes[52],mac[6],length=0,channel=1;};
-+  struct Frame{uint8_t bytes[52],mac[6],length=0,channel=1;int8_t rssi=-128;};
-   struct Binding{uint32_t id=0;uint8_t mac[6]{};};Binding bindings_[4]{};
+-  struct Binding{uint32_t id=0;uint8_t mac[6]{};};Binding bindings_[4]{};
 -  Frame frames_[24]{};unsigned head_=0,tail_=0,count_=0;uint8_t hostMac_[6]{},channel_=1;uint32_t hopAt_=0;
-+  Frame frames_[24]{};unsigned head_=0,tail_=0,count_=0;uint8_t hostMac_[6]{},channel_=1;bool withAp_=false;uint32_t hopAt_=0,holdUntil_=0;
++  struct Frame{uint8_t bytes[52],mac[6],length=0,channel=1;int8_t rssi=-128;};
++  struct Binding{uint32_t id=0;uint8_t mac[6]{};};Binding bindings_[8]{};
++  Frame frames_[48]{};unsigned head_=0,tail_=0,count_=0;uint8_t hostMac_[6]{},ownMac_[6]{},channel_=1;bool withAp_=false;uint32_t hopAt_=0,holdUntil_=0;
    portMUX_TYPE mux_=portMUX_INITIALIZER_UNLOCKED;
    static EspNowRadio* instance_;
    static void onReceive(const esp_now_recv_info_t* info,const uint8_t* b,int n){
      auto* self=instance_;if(!self||!info||!info->src_addr||!b||(n!=28&&n!=52))return;
-     portENTER_CRITICAL(&self->mux_);
-     if(self->count_==24){++self->drops;portEXIT_CRITICAL(&self->mux_);return;}
+-    portENTER_CRITICAL(&self->mux_);
+-    if(self->count_==24){++self->drops;portEXIT_CRITICAL(&self->mux_);return;}
 -    auto& f=self->frames_[self->head_];memcpy(f.bytes,b,n);memcpy(f.mac,info->src_addr,6);f.length=n;f.channel=info->rx_ctrl?info->rx_ctrl->channel:1;
-+    auto& f=self->frames_[self->head_];memcpy(f.bytes,b,n);memcpy(f.mac,info->src_addr,6);f.length=n;f.channel=self->channel_;/*tuned channel; rx_ctrl->channel reported 2/3 for channel-1 frames*/f.rssi=info->rx_ctrl?int8_t(info->rx_ctrl->rssi):-128;
-     self->head_=(self->head_+1)%24;++self->count_;portEXIT_CRITICAL(&self->mux_);
+-    self->head_=(self->head_+1)%24;++self->count_;portEXIT_CRITICAL(&self->mux_);
++    self->enqueue(b,n,info->src_addr,info->rx_ctrl?int8_t(info->rx_ctrl->rssi):-128);
++  }
++  void enqueue(const uint8_t* b,int n,const uint8_t* mac,int8_t rssi){
++    portENTER_CRITICAL(&mux_);
++    if(count_==48){++drops;portEXIT_CRITICAL(&mux_);return;}
++    auto& f=frames_[head_];memcpy(f.bytes,b,n);memcpy(f.mac,mac,6);f.length=uint8_t(n);f.channel=channel_;/*tuned channel; rx_ctrl->channel reported 2/3 for channel-1 frames*/f.rssi=rssi;
++    head_=(head_+1)%48;++count_;portEXIT_CRITICAL(&mux_);
    }
    bool pop(Frame& f){portENTER_CRITICAL(&mux_);if(!count_){portEXIT_CRITICAL(&mux_);return false;}
-     f=frames_[tail_];tail_=(tail_+1)%24;--count_;portEXIT_CRITICAL(&mux_);return true;}
+-    f=frames_[tail_];tail_=(tail_+1)%24;--count_;portEXIT_CRITICAL(&mux_);return true;}
 -  bool setChannel(uint8_t ch){if(esp_wifi_set_channel(ch,WIFI_SECOND_CHAN_NONE)!=ESP_OK)return false;channel_=ch;return true;}
++    f=frames_[tail_];tail_=(tail_+1)%48;--count_;portEXIT_CRITICAL(&mux_);return true;}
 +  // A soft AP follows the radio channel; its stations must be dropped first.
 +  bool setChannel(uint8_t ch){if(ch==channel_)return true;if(withAp_)esp_wifi_deauth_sta(0);
 +    if(esp_wifi_set_channel(ch,WIFI_SECOND_CHAN_NONE)!=ESP_OK)return false;channel_=ch;return true;}
    void clearBindings(){for(auto& b:bindings_)b=Binding{};}
    bool checkBinding(uint32_t id,const uint8_t* mac)const{for(const auto& b:bindings_)if(b.id==id)return !memcmp(b.mac,mac,6);return true;}
    void bind(uint32_t id,const uint8_t* mac){for(auto& b:bindings_)if(b.id==id)return;for(auto& b:bindings_)if(!b.id){b.id=id;memcpy(b.mac,mac,6);return;}}
-@@ -89,7 +112,17 @@ private:
+@@ -89,7 +137,17 @@ private:
      if(!SoulDialProtocol::Client::validSeats(p.body[0])||f.channel<1||f.channel>11)return;
      unsigned slot=8;for(unsigned i=0;i<8;++i)if(lobbies[i].used&&lobbies[i].announcement.senderId==p.senderId&&lobbies[i].announcement.sessionKey==p.sessionKey){slot=i;break;}
      if(slot==8)for(unsigned i=0;i<8;++i)if(!lobbies[i].used||uint32_t(now-lobbies[i].seen)>=15000){slot=i;break;}
@@ -194,7 +247,7 @@ index c2a99d5..94688b4 100644
  };
  }
 diff --git a/src/OpenLifeCounterMultiplayer.h b/src/OpenLifeCounterMultiplayer.h
-index bd4e951..4ec27ba 100644
+index bd4e951..5ae95de 100644
 --- a/src/OpenLifeCounterMultiplayer.h
 +++ b/src/OpenLifeCounterMultiplayer.h
 @@ -32,10 +32,12 @@ public:
@@ -212,7 +265,7 @@ index bd4e951..4ec27ba 100644
    }
    bool active()const{return state.phase==SoulDialProtocol::Client::Joining||state.phase==SoulDialProtocol::Client::Joined;}
    bool isCoordinator()const{return coordinator.running;}
-@@ -46,6 +48,33 @@ public:
+@@ -46,6 +48,38 @@ public:
      return coordinator.running?coordinator.edit(state,state.selected,type,reference,delta,true)
        :type==Life?state.change(delta,now):state.changeCounterFrom(type,reference,delta,now,true);
    }
@@ -243,10 +296,15 @@ index bd4e951..4ec27ba 100644
 +    if(coordinator.running)return uint32_t(now-coordinator.startedAt);
 +    return state.elapsedAt?state.elapsedMs+uint32_t(now-state.elapsedAt):0;
 +  }
++  // Pass on behalf of whoever holds the turn (override). Coordinator: advance.
++  bool passAny(uint32_t now){
++    if(coordinator.running)return state.selected>=0&&state.turnKnown&&coordinator.pass(state,now);
++    return state.canPass()?pass(now):state.passOverride(now);
++  }
    bool pass(uint32_t now){return state.canPass()&&(coordinator.running?coordinator.pass(state,now):state.passTurn(now));}
    bool setTurnTracking(bool enabled,uint32_t now){return state.selected>=0&&(coordinator.running
      ?coordinator.setTurnPassing(state,enabled,state.selected,now):state.setTurnPassing(enabled,now));}
-@@ -56,7 +85,7 @@ public:
+@@ -56,7 +90,7 @@ public:
      state.queue(p);state.queue(p);state.commanderCount[state.selected]=p.body[1];state.wantCommanders();return true;
    }
    bool attack(unsigned target,const Damage& hit,uint32_t now){return damage.begin(state,coordinator.running?&coordinator:nullptr,target,hit,now);}
@@ -255,7 +313,7 @@ index bd4e951..4ec27ba 100644
    const SoulDialProtocol::Client::Counter* counter(unsigned seat,unsigned type,unsigned reference=255){
      return coordinator.running?coordinator.counter(state,seat,type,reference):state.counterFor(seat,type,reference);
    }
-@@ -130,8 +159,10 @@ public:
+@@ -130,8 +164,10 @@ public:
    uint32_t sendFailures=0;
  private:
    uint32_t id_,lastSend_=0,shadowAt_=0;Send send_;void* context_;
@@ -268,7 +326,7 @@ index bd4e951..4ec27ba 100644
    void resetNames(){namePart_=0;}
    bool emit(const uint8_t* b,size_t n){return send_&&send_(b,n,context_);}
    void sendLease(uint8_t kind,uint32_t now){
-@@ -140,15 +171,17 @@ private:
+@@ -140,15 +176,17 @@ private:
      f.encode(b);if(!emit(b,sizeof(b)))++sendFailures;lease.lastSend=now;
    }
    void sendName(){
@@ -291,7 +349,7 @@ index bd4e951..4ec27ba 100644
      for(unsigned i=0;i<5&&part*5+i<length;++i)p.body[2+i]=text[part*5+i];if(state.queue(p))++namePart_;
    }
 diff --git a/src/compat/SoulDialClient.h b/src/compat/SoulDialClient.h
-index 30a5039..33a57c0 100644
+index 30a5039..d923e8c 100644
 --- a/src/compat/SoulDialClient.h
 +++ b/src/compat/SoulDialClient.h
 @@ -25,6 +25,10 @@ struct Client {
@@ -358,7 +416,24 @@ index 30a5039..33a57c0 100644
    bool passTurn(uint32_t now){
      if(!canPass()||count==8)return false;
      if(hostMissing&&!managedRoom){
-@@ -148,11 +180,20 @@ struct Client {
+@@ -65,6 +97,16 @@ struct Client {
+     passIntentRevision=nextRevision();
+     if(!queue(passIntent()))return false;turnPending=true;turnFailed=false;turnSentAt=turnRetryAt=now;turnSentOnce=true;return true;
+   }
++  // Override: advance the turn whoever holds it (any seated player may, as
++  // on a Soul Dial table). Proposes the next turn in the native turn domain
++  // (16/kind 4: next seat, direction 1, round); the host commits it.
++  bool passOverride(uint32_t now){
++    if(phase!=Joined||!started||recovering||selected<0||owner[selected]!=id||!turnEnabled||!turnKnown||turnPending||count>5||turnNumber>=4095)return false;
++    const unsigned next=(activePlayer+1)%seats;const uint32_t round=turnNumber+(next==0);
++    Packet p=base(16,4);p.body[0]=uint8_t(next);p.body[1]=1;const uint16_t rev=nextRevision();put16(p.body+3,rev);put16(p.body+5,uint16_t(next));
++    put16(p.body+7,uint16_t(round));put16(p.context+3,uint16_t(round>>16));
++    if(!queue(p))return false;queue(p);turnSentAt=turnRetryAt=now;return true;
++  }
+   Packet restartIntent(){Packet p=base(17,4);p.body[0]=turnOriginSeat;p.body[1]=1;put16(p.body+3,turnRestartRevision);put16(p.body+5,turnOriginSeat);put16(p.body+7,1);put16(p.context+3,0);return p;}
+   void requestNativeRestart(uint32_t now){turnRestartRevision=nextRevision();turnRestartPending=true;turnRestartAttempts=0;turnRestartAt=now-500;}
+   Packet settingIntent(){Packet p=base(17,6);p.body[0]=activePlayer;p.body[1]=settingDesired?1:65;put16(p.body+3,settingIntentRevision);return p;}
+@@ -148,11 +190,20 @@ struct Client {
      p.body[1]=seat>=0?seat:0;p.body[2]=seat>=0?1u<<seat:0;
      p.body[3]=1;p.body[5]='D';p.body[6]='i';queue(p);
    }
@@ -382,7 +457,7 @@ index 30a5039..33a57c0 100644
    }
    bool claim(uint8_t seat,uint32_t now=0){
      // Lobby event 4's second byte is the active player, not a game-start flag.
-@@ -193,8 +234,11 @@ struct Client {
+@@ -193,8 +244,11 @@ struct Client {
      if(phase==Discover||phase==Lost||p.sessionKey!=key||p.senderId==id)return false;
      const bool fromHost=p.senderId==host;
      if(phase==Joining){
@@ -395,7 +470,7 @@ index 30a5039..33a57c0 100644
        if(recovering&&p.body[2]&&p.body[2]!=(1u<<desiredSeat)){resumeConflict=true;phase=Lost;count=head=tail=0;return false;}
        phase=Joined;stamp=p.sequence;for(unsigned i=0;i<5;++i)context[i]=p.context[i];
        lastHost=lastHello=now;hello();
-@@ -207,6 +251,7 @@ struct Client {
+@@ -207,6 +261,7 @@ struct Client {
        if(seat>=seats||(!fromHost&&owner[seat]!=p.senderId)||len>(deck?27u:15u)||part>(deck?5u:2u))return false;
        char* text=deck?seatDecks[seat]:seatNames[seat];
        if(!part)for(unsigned i=0;i<(deck?28u:16u);++i)text[i]=0;
@@ -403,7 +478,7 @@ index 30a5039..33a57c0 100644
        for(unsigned i=0;i<5&&part*5+i<len;++i)text[part*5+i]=char(p.body[2+i]);text[len]=0;return true;
      }
      if(fromHost){
-@@ -283,6 +328,29 @@ struct Client {
+@@ -283,6 +338,29 @@ struct Client {
        commanderCount[source]=n;wantCommanders();return true;
      }
      // Soul Dial's allocator is shared across domains (0x4207e2f8), not
@@ -433,7 +508,7 @@ index 30a5039..33a57c0 100644
      // per-counter. Initial timer/metadata revisions can already exceed an
      // untouched life domain. Learn them, including summaries, before editing.
      const unsigned kind=p.flags&7;
-@@ -383,41 +451,52 @@ struct Client {
+@@ -383,41 +461,52 @@ struct Client {
    }
    bool changeTrackedCounter(unsigned type,int delta,uint32_t now){return changeCounterFrom(type,type==10?unsigned(selected):255,delta,now);}
    bool changeCounterFrom(unsigned type,unsigned reference,int delta,uint32_t now,bool coupled=true){
@@ -498,7 +573,7 @@ index 30a5039..33a57c0 100644
      }
      if(phase==Joined){
        if(uint32_t(now-lastHost)>12000){hostMissing=true;if(!(started&&!recovering&&livePeers(now))){phase=Lost;count=head=tail=0;return;}}
-@@ -448,6 +527,7 @@ struct Client {
+@@ -448,6 +537,7 @@ struct Client {
            if(queue(p)){++extraAttempts[i];extraAt[i]=now;askedExtra=true;}
          }
          if(askedExtra){extraResyncAt=now;extraResyncPending=true;}
@@ -506,7 +581,7 @@ index 30a5039..33a57c0 100644
          if(counterResyncPending&&uint32_t(now-counterSetupAt)>=300&&count<8){
            // Explicit forced full-resync marker from the vendor sender/receiver.
            // This retrieves legacy counter state even before a domain record exists.
-@@ -469,6 +549,9 @@ struct Client {
+@@ -469,6 +559,9 @@ struct Client {
          }
        }
        if(started&&uint32_t(now-lastRepair)>=1000){
@@ -516,7 +591,7 @@ index 30a5039..33a57c0 100644
          for(unsigned seat=0;seat<seats;++seat)if(!lifeReady[seat]&&repairAttempts[seat]<4&&count<8){
            // Captured DOMAIN_REPAIR_REQUEST: key, current revision/value,
            // zero reserved suffix. Read-only request; never changes host life.
-@@ -483,6 +566,8 @@ struct Client {
+@@ -483,6 +576,8 @@ struct Client {
          else {Packet p=base(12,1);p.body[0]=claiming;if(queue(p)){++claimAttempts;claimAt=now;}}
        }
        if(uint32_t(now-lastHello)>=2000){hello();lastHello=now;}
@@ -526,10 +601,21 @@ index 30a5039..33a57c0 100644
    }
  };
 diff --git a/src/compat/SoulDialHost.h b/src/compat/SoulDialHost.h
-index 81b5343..8c3287f 100644
+index 81b5343..5a4355f 100644
 --- a/src/compat/SoulDialHost.h
 +++ b/src/compat/SoulDialHost.h
-@@ -74,8 +74,11 @@ struct Host {
+@@ -6,7 +6,9 @@
+ // Host succession is composed by Session using the separate Lease extension.
+ namespace SoulDialProtocol {
+ struct Host {
+-  struct Peer {uint32_t id=0,seen=0,lastSync=0,lastPass=0;bool passed=false;uint16_t lastPassRevision=0;uint8_t recoveryCursor=255;};
++  // caps: last PEER_CAPS word. Native Soul Dial peers advertise bits beyond
++  // LibraryCaps (e.g. 0x01bf); they may own several seats ("quick add").
++  struct Peer {uint32_t id=0,seen=0,lastSync=0,lastPass=0;bool passed=false;uint16_t lastPassRevision=0,caps=0;uint8_t recoveryCursor=255;};
+   uint32_t coordinatorId=0;
+   uint32_t wireId(const Client& c)const{return coordinatorId?coordinatorId:c.id;}
+   Peer peers[3]{};
+@@ -74,8 +76,11 @@ struct Host {
    }
    bool canStart(const Client& c,uint32_t now)const{
      if(!running||c.started)return false;
@@ -543,7 +629,7 @@ index 81b5343..8c3287f 100644
    }
    Packet roomEvent(Client& c,unsigned flags){Packet p=base(c,12,flags);p.body[0]=c.seats;
      if(flags==4){p.body[1]=c.activePlayer;p.body[2]=freeSeats(c);}
-@@ -84,9 +87,14 @@ struct Host {
+@@ -84,9 +89,14 @@ struct Host {
      if(!canStart(c,now)||c.count>=8)return false;c.started=true;c.turnKnown=true;c.activePlayer=0;startedAt=now;
      turnRevision=c.nextRevision();c.turnSettingRevision=c.turnConfigRevision=turnRevision;revision(c);c.queue(roomEvent(c,7));requestSnapshot();return true;
    }
@@ -559,7 +645,7 @@ index 81b5343..8c3287f 100644
      p.body[5]=mode(c)|(freeSeats(c)?128:0);return p;
    }
    Packet timer(Client& c,uint32_t now){Packet p=base(c,15);p.body[0]=c.seats;p.body[1]=c.activePlayer;
-@@ -144,6 +152,15 @@ struct Host {
+@@ -144,6 +154,15 @@ struct Host {
      put32(p.body+3,recipient);p.body[7]=mode(c);return c.queue(p);
    }
    bool reject(Client& c,uint32_t recipient){Packet p=base(c,14);p.body[0]=c.seats;p.body[1]=c.activePlayer;put32(p.body+3,recipient);p.body[7]=1;return c.queue(p);}
@@ -575,7 +661,7 @@ index 81b5343..8c3287f 100644
    bool sameEpoch(const Client& c,const Packet& p)const{return p.context[0]==c.context[0]&&p.context[1]==c.context[1]&&p.context[2]==c.context[2];}
    bool ackQueued(const Client& c,const Packet& p)const{
      for(unsigned n=0;n<c.count;++n){const auto& q=c.outgoing[(c.tail+n)%8];
-@@ -153,13 +170,13 @@ struct Host {
+@@ -153,13 +172,13 @@ struct Host {
      }return false;
    }
    bool setPartner(Client& c,unsigned source,bool enabled){
@@ -591,7 +677,7 @@ index 81b5343..8c3287f 100644
      auto* tracked=type==254?nullptr:counter(c,seat,type,ref);
      if(type!=254&&!tracked)return false;
      const int previous=type==254?c.life[seat]:tracked->value,next=previous+delta;
-@@ -184,9 +201,10 @@ struct Host {
+@@ -184,12 +203,14 @@ struct Host {
        if(!who){if(c.started||!freeSeats(c)){reject(c,p.senderId);return false;}for(auto& candidate:peers)if(!candidate.id){who=&candidate;break;}}
        if(!who){reject(c,p.senderId);return false;}
        if(c.count==8)return false;
@@ -603,7 +689,23 @@ index 81b5343..8c3287f 100644
      // Fixed-stamp message families must match this game before renewing a peer.
      if(p.type<=30&&((0x7f1fbd60u>>p.type)&1)&&p.sequence!=c.stamp)return false;
      who->seen=now;
-@@ -214,7 +232,8 @@ struct Host {
++    if(p.type==24&&p.flags==1){who->caps=le16(p.body+5);return true;}
+     if(p.type==1||p.type==24)return true;
+     if(p.type==12&&p.flags==8){if(p.body[0]>=c.seats||(p.body[1]!=1&&p.body[1]!=2)||!ownedMask(c,p.senderId))return false;for(unsigned i=2;i<9;++i)if(p.body[i])return false;return setPartner(c,p.body[0],p.body[1]==2);}
+     if(p.type==8){ // An explicit client departure frees a lobby seat only.
+@@ -198,7 +219,10 @@ struct Host {
+     }
+     if(p.type==12&&p.flags==1){
+       const unsigned seat=p.body[0];if(c.started||seat>=c.seats||seat==0||(c.owner[seat]&&c.owner[seat]!=p.senderId))return false;
+-      for(unsigned i=1;i<c.seats;++i)if(c.owner[i]==p.senderId)c.owner[i]=0;
++      // A native Soul Dial "quick add" claims another seat for a local player
++      // and keeps its own (one device, several seats); a Didget/library peer's
++      // second claim in the lobby is a seat move. Leaving frees all its seats.
++      if(!(who->caps&~LibraryCaps))for(unsigned i=1;i<c.seats;++i)if(c.owner[i]==p.senderId)c.owner[i]=0;
+       c.owner[seat]=p.senderId;revision(c);requestSnapshot();return true;
+     }
+     if(p.type==13&&((p.flags&15)==1||(p.flags&15)==2)){
+@@ -214,7 +238,8 @@ struct Host {
      if(!c.started)return false;
      if(p.type==11&&p.flags==32){
        if(!c.turnEnabled)return false;
@@ -613,7 +715,7 @@ index 81b5343..8c3287f 100644
           p.body[0]!=c.seats||p.body[1]!=c.activePlayer||(who->passed&&int16_t(le16(p.context+3)-who->lastPassRevision)<=0))return false;
        // The legacy suffix is the request clock. Confirm ABOVE it so native
        // peers do not discard a valid Didget pass as an older global record.
-@@ -223,7 +242,7 @@ struct Host {
+@@ -223,7 +248,7 @@ struct Host {
      }
      if(p.type==11&&p.flags==16){
        const unsigned seat=p.body[4],type=p.body[3],ref=p.body[2];
@@ -622,7 +724,7 @@ index 81b5343..8c3287f 100644
        requestSnapshot();return true; // Existing known zero/nonzero baselines; never write zero.
      }
      if(p.type!=16&&p.type!=17)return false;
-@@ -261,7 +280,7 @@ struct Host {
+@@ -261,7 +286,7 @@ struct Host {
      if(kind==3&&(p.body[1]!=20||p.body[2]!=255))return false;
      int value=int16_t(le16(p.body+5));if(value<-999||value>999)return false;
      Client::Counter* tracked=nullptr;
@@ -772,6 +874,49 @@ index 0000000..8c90b10
 + CHECK(a.elapsed(now)>20000&&b.elapsed(now)>0);
 + return 0;
 +}
+diff --git a/tests/multi_claim.cpp b/tests/multi_claim.cpp
+new file mode 100644
+index 0000000..942c256
+--- /dev/null
++++ b/tests/multi_claim.cpp
+@@ -0,0 +1,37 @@
++// SPDX-License-Identifier: MIT
++#include "OpenLifeCounterMultiplayer.h"
++#define CHECK(x) do{if(!(x))return __LINE__;}while(0)
++using namespace OpenLifeCounter;
++struct Frame {uint8_t b[52];unsigned n,from;};
++Frame frames[512];unsigned head=0,tail=0,count=0;bool enabled[4]={true,true,true,true};
++bool tx(const uint8_t* b,size_t n,void* tag){
++  unsigned from=unsigned(reinterpret_cast<uintptr_t>(tag));
++  if(count==512)return false;auto& f=frames[head];f.n=n;f.from=from;
++  for(unsigned i=0;i<n;++i)f.b[i]=b[i];head=(head+1)%512;++count;return true;
++}
++Session a(101,tx,reinterpret_cast<void*>(0)),b(102,tx,reinterpret_cast<void*>(1)),c(103,tx,reinterpret_cast<void*>(2)),d(104,tx,reinterpret_cast<void*>(3));
++Session* nodes[]={&a,&b,&c,&d};uint32_t now=100;
++void pump(unsigned duration){for(unsigned i=0;i<duration;i+=20){now+=20;
++ for(unsigned s=0;s<4;++s)if(enabled[s])nodes[s]->tick(now);
++ unsigned budget=512;while(count&&budget--){Frame f=frames[tail];tail=(tail+1)%512;--count;
++  for(unsigned s=0;s<4;++s)if(s!=f.from&&enabled[s])nodes[s]->receive(f.b,f.n,now,true);}
++}}
++extern "C" int run(){
++ enabled[2]=enabled[3]=false;
++ a.labels("Alice");b.labels("Dial");
++ CHECK(a.host(4,0x5a1f,40,true,77,now));
++ auto announcement=a.coordinator.announce(a.state,now);
++ CHECK(b.join(announcement,now));pump(2000);
++ CHECK(b.claim(3,now));pump(4000);CHECK(a.state.owner[3]==102);
++ // A Soul Dial (native caps) quick-adds a local player: it claims another
++ // seat and keeps its own (simulated with the raw frames the Dial sends).
++ {Packet caps=b.state.base(24,1);caps.sequence=b.state.stamp;caps.body[3]=10;caps.body[4]=1;caps.body[5]=0xbf;caps.body[6]=0x01;
++  uint8_t cb[28];SoulDialProtocol::encode(caps,cb);CHECK(a.receive(cb,28,now));}
++ Packet claim=b.state.base(12,1);claim.body[0]=2;uint8_t bytes[28];SoulDialProtocol::encode(claim,bytes);
++ CHECK(a.receive(bytes,28,now));pump(3000);
++ CHECK(a.state.owner[3]==102&&a.state.owner[2]==102&&b.state.owner[2]==102&&b.state.owner[3]==102);
++ CHECK(a.start(now));pump(8000);
++ // Edits for both of the device's seats are accepted.
++ CHECK(b.adjustSeat(2,-2,now));pump(3000);CHECK(a.state.life[2]==38);
++ return 0;
++}
 diff --git a/tests/native674.cpp b/tests/native674.cpp
 new file mode 100644
 index 0000000..95ebb7d
@@ -897,10 +1042,10 @@ index 0000000..95ebb7d
 +}
 diff --git a/tests/unowned.cpp b/tests/unowned.cpp
 new file mode 100644
-index 0000000..548ba1b
+index 0000000..004ffe1
 --- /dev/null
 +++ b/tests/unowned.cpp
-@@ -0,0 +1,45 @@
+@@ -0,0 +1,52 @@
 +// SPDX-License-Identifier: MIT
 +#include "OpenLifeCounterMultiplayer.h"
 +#define CHECK(x) do{if(!(x))return __LINE__;}while(0)
@@ -944,5 +1089,12 @@ index 0000000..548ba1b
 + CHECK(b.pass(now));pump(2000);CHECK(c.state.canPass());
 + CHECK(c.pass(now));pump(2000);CHECK(a.state.activePlayer==3&&b.state.canPass()&&c.state.canPass());
 + CHECK(b.pass(now));pump(2000);CHECK(a.state.activePlayer==0&&b.state.activePlayer==0&&a.state.canPass());
++ // Override: a peer passes for another device's seat; the coordinator for anyone.
++ CHECK(a.pass(now));pump(2000);CHECK(b.state.activePlayer==1);
++ CHECK(!c.state.canPass()&&c.passAny(now));pump(3000);CHECK(a.state.activePlayer==2&&b.state.activePlayer==2&&c.state.activePlayer==2);
++ CHECK(c.pass(now));pump(2000);CHECK(a.state.activePlayer==3);
++ CHECK(a.passAny(now));pump(2000);CHECK(b.state.activePlayer==0&&c.state.activePlayer==0);
++ CHECK(a.passAny(now));pump(2000);CHECK(b.state.activePlayer==1&&!a.state.canPass());
++ CHECK(a.passAny(now));pump(2000);CHECK(c.state.activePlayer==2);
 + return 0;
 +}

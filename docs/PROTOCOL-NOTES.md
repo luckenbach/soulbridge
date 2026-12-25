@@ -30,7 +30,24 @@ over the air.
   accepts this, matching Soul Dial behaviour.
 - **Partner:** type 12 / flags 8 sets a seat's commander count (1 or 2).
 - **Turns:** pass intent is type 11 / flags 32. The host commits the active seat and
-  round. Turn tracking is a separate configuration domain (on/off).
+  round. Turn tracking is a separate configuration domain (on/off). Any seated player
+  may move the turn on: the native turn proposal (16 / kind 4: next seat, direction 1,
+  round) is what SoulBridge sends to pass for another device.
+- **Seats without a device and several seats per device:** after the start every seat is a
+  player. Unclaimed seats show as "Player N" and anyone edits them. A Soul Dial can "quick add"
+  players: it claims more seats under its own id, and each seat has its own label, often
+  empty. As host, SoulBridge records each peer's PEER_CAPS. A peer with native capability
+  bits (beyond 0x0101) keeps its seats when it claims another; library peers move seats
+  in the lobby.
+- **Baselines:** a native host answers baseline requests (11/16, delta 0) and peer joins
+  with a DOMAIN_REPAIR sweep (19 / kind 1 life, kind 2/3 counters) carrying its revision
+  and value. Untouched counters come at revision 0 with value 0. SoulBridge seeds unknown
+  values from it. The sweep runs about a minute after a device (re)joins, then stops.
+  A native host stays silent to a life repair whose revision and value already match.
+- **Room stamp:** a native host moves the room stamp at game start. A resume ticket saved
+  in the lobby still rejoins when the term matches, and the new stamp is adopted.
+- **Labels:** a Soul Dial announces its own name around a fresh join and the game start,
+  not on rejoin. Quick-add labels are sent before the seat is claimed and again after.
 - **Clock:** the host sends timer frames (type 15) with elapsed game time. SoulBridge
   shows that clock and ticks it locally between updates.
 
@@ -52,6 +69,13 @@ over the air.
 - ESP-NOW uses the STA interface (unconnected) in `WIFI_AP_STA` mode. The device ID
   is derived from the STA MAC.
 
+- **Several sessions per radio:** each extra player on a board is its own Session with a
+  derived sender id. The radio delivers every frame to all of them and loops our own
+  sent frames back, because ESP-NOW never returns a device's own broadcasts. That lets
+  one player join a room another player on the same board hosts.
+- **DHCP:** the soft AP offers no router, so phones keep cellular. The ESP32 DHCP server
+  still lists itself as DNS, which is harmless without a router.
+
 ## WebSocket API (page <-> firmware)
 
 Text commands, the same as the serial word commands (`join CODE`, `claim S`,
@@ -62,6 +86,11 @@ The firmware pushes JSON:
   seats (life, counters `p/e/x`, mana `m[6]`, commander `ca[]`/`cb[]` per source,
   `pc` commander count, deck `d`), storm, the turn and `clk` (ms of game time).
   A value of -1 means not synced yet.
-- `{"t":"role","ctl":true|false}`: whether this browser is the player or a viewer.
+- `{"t":"role","ctl":true|false,"slot":N}`: whether this browser is a player (and which
+  of the board's players, 0 = main) or a viewer. The state carries `slot`, `extra` (a
+  free player slot exists) and `canPassAny`.
+- Commands added for several players: `hello TOKEN` (reclaims this browser's seat),
+  `joinplayer` (a viewer becomes another player), `takeover TOKEN`, and `passfor` (pass the
+  turn for whoever holds it).
 - `{"t":"r","ok":...,"msg":...}`: the result of a command.
 - `{"t":"move","ch":N}`: the network is about to change channel (clients will drop).
