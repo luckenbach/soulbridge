@@ -262,12 +262,17 @@ function renderSheet(){
     if(two)h+=ctrRow('from '+esc(seatName(o.j))+' · B','partner commander',x.cb[o.j],'ctr '+i+' 10',21).replace(/data-c="ctr (\d+) 10 (-?1)"/g,'data-c="ctr $1 10 $2 '+(o.j+6)+'"');
   }
   h+='<div class="hint">'+(S.couple?'Commander damage also lowers life (change under You).':'Commander damage does not change life.')+'</div>';
+  // Override: pass the turn for whoever holds it (a Dial or another phone), deliberately.
+  if(S.started&&S.turnOn&&i===S.active&&!(S.canPass&&(me||x.o===FREE))&&ctl)
+    h+='<button class="bad act" id="passFor" style="width:100%;margin-top:12px"'+(S.canPassAny?'':' disabled')+'>Pass turn for '+esc(seatName(i))+'</button>'+
+       '<div class="hint">Takes control of the turn: use it when that player forgot to pass.</div>';
   const canPartner=ctl&&S.sel>=0&&(me||S.coord);
   h+='<label class="switch'+(canPartner?'':' hidden')+'" style="margin-top:8px"><span>Partner commanders (two)</span><input type="checkbox" id="partnerSw"'+(x.pc===2?' checked':'')+'></label>';
   // Partner adds "· B" rows for damage this player's second commander deals: they live in the other players' sheets.
   if(x.pc===2)h+='<div class="hint">Partner on: other players\' sheets now have a "from '+esc(seatName(i))+' · B" row for this player\'s second commander.</div>';
   $('sheet').innerHTML=h;
   const sw=$('partnerSw');if(sw)sw.onchange=()=>send('partner '+i+' '+(sw.checked?1:0));
+  const pf=$('passFor');if(pf)pf.onclick=()=>{if(confirm('Pass the turn for '+seatName(i)+'? This overrides their device.'))send('passfor')};
   $('closeSheet').onclick=closeSheet;
 }
 function openSheet(i){sheetSeat=i;document.body.classList.add('sheet-open');renderSheet()}

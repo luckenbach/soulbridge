@@ -442,6 +442,7 @@ Result execute(const char* line) {
   }
   if (is("s") || is("start")) return game->start(now) ? res(true, "Game starting.") : res(false, "Only the host can start, once seats are claimed.");
   if (is("p") || is("pass")) return game->pass(now) ? res(true, "Turn passed.") : res(false, "Not your turn (or turn not synced).");
+  if (is("passfor")) return game->passAny(now) ? res(true, "Turn passed (override).") : res(false, "Turn not synced yet, or turn tracking is off.");
   if (is("+")) return game->adjust(Life, 1, now) ? res(true, "+1") : res(false, SYNC_HINT);
   if (is("-")) return game->adjust(Life, -1, now) ? res(true, "-1") : res(false, SYNC_HINT);
   if (is("turns") && sscanf(args, "%u", &a) == 1)
@@ -537,8 +538,9 @@ size_t buildState(char* out, size_t cap) {
     PUT("\"extra\":%d,", sessions[0]->state.phase == SoulDialProtocol::Client::Joined && freeSlots > 0); }
   if (act || s.phase == SoulDialProtocol::Client::Lost) {
     PUT("\"code\":\"%04X\",\"seats\":%u,\"started\":%d,\"sel\":%d,\"claiming\":%d,\"recovering\":%d,\"turnOn\":%d,\"turnKnown\":%d,"
-        "\"active\":%u,\"canPass\":%d,\"turns\":%lu,\"rej\":%u,\"conflict\":%d,\"life0\":%d,",
+        "\"active\":%u,\"canPass\":%d,\"canPassAny\":%d,\"turns\":%lu,\"rej\":%u,\"conflict\":%d,\"life0\":%d,",
         s.key, s.seats, s.started, s.selected, s.claiming, s.recovering, s.turnEnabled, s.turnKnown, s.activePlayer, s.canPass(),
+        s.phase == SoulDialProtocol::Client::Joined && s.started && !s.recovering && s.selected >= 0 && s.turnEnabled && s.turnKnown && !s.turnPending,
         (unsigned long)game->totalTurns(), s.rejectReason, s.resumeConflict, s.startingLife);
     if (act) { const auto* st = game->counter(0, Storm, 255); PUT("\"storm\":%d,", st && st->known ? int(st->value) : -1); }
     PUT("\"seat\":[");
