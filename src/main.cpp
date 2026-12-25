@@ -238,7 +238,7 @@ void restoreHostRoom() {
   timeOffset = resumeAt - millis();
   if (radio.channel() != 1) applyChannel(1);
   use(0);
-  if (!sessions[0]->restoreHost(hostImg, vnow())) { logf("host: saved room not restorable"); forgetHost(); timeOffset = 0; return; }
+  if (!sessions[0]->restoreHost(hostImg, vnow(), false)) { logf("host: saved room not restorable"); forgetHost(); timeOffset = 0; return; }
   hostKey = sessions[0]->hostChangeKey(); hostSavedAt = hostRestoredAt = vnow(); hostWatch = true;
   char m[96]; snprintf(m, sizeof m, "Resumed hosting %04X.", sessions[0]->state.key); setNote(m);
 }
@@ -443,6 +443,10 @@ Result execute(const char* line) {
     cleanLabel(nm, args + k, 15); auto& st = game->state;
     memcpy(st.seatNames[a], nm, sizeof nm); st.nameHeard[a] = true; forcePush = true;
     return res(true, "Seat %u label: %s", a + 1, nm[0] ? nm : "(empty)");
+  }
+  if (is("snap")) {  // snap: the host pushes a full state snapshot now (serial diagnostics)
+    if (!game->isCoordinator()) return res(false, "Only while hosting.");
+    game->coordinator.requestSnapshot(); return res(true, "Full snapshot requested.");
   }
   if (is("json")) { Serial.println(lastState[curSlot]); return res(true, "ok"); }
   if (is("slot")) {  // slot K: following serial commands act as slot K's player (serial debugging)
