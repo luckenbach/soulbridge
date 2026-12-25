@@ -206,7 +206,17 @@ void restoreResume() {
 void leaveExtras(uint32_t now);
 Session::HostImage hostImg;  // static scratch (~2 KB)
 uint32_t hostKey = 0, hostSavedAt = 0, hostRestoredAt = 0; bool hostWatch = false;
-void forgetHost() { if (prefs.isKey("host")) prefs.remove("host"); hostKey = 0; hostWatch = false; }
+void forgetHost() { if (prefs.isKey("host")) prefs.remove("host"); if (prefs.isKey("hclk")) prefs.remove("hclk"); hostKey = 0; hostWatch = false; }
+// The room clock must never run backwards across a restore: a Soul Dial took a
+// timer that went back (image saved up to 60 s earlier) as a new game and showed
+// its "pick a face" start screen. The clock is saved every 5 s on its own, and a
+// restore resumes slightly ahead of it (a small forward jump is harmless).
+static const uint32_t ClockSaveMs = 5000, BootAllowanceMs = 1500;
+uint32_t clockSavedAt = 0;
+void saveHostClock(uint32_t now) {
+  if (!sessions[0]->isCoordinator() || now - clockSavedAt < ClockSaveMs) return;
+  prefs.putUInt("hclk", now); clockSavedAt = now;
+}
 void saveHost(uint32_t now) {
   Session* h = sessions[0];
   if (!h->isCoordinator()) return;
@@ -220,8 +230,12 @@ bool isLocal(uint32_t id) { for (auto* s : sessions) if (s && s->state.id == id)
 void restoreHostRoom() {
   if (!prefs.isKey("host") || prefs.getBytesLength("host") != sizeof hostImg) return;
   if (prefs.getBytes("host", &hostImg, sizeof hostImg) != sizeof hostImg) { forgetHost(); return; }
-  // Continue the saved timeline: the downtime itself is not counted.
-  timeOffset = hostImg.savedAt + 1000 - millis();
+  // Continue the saved timeline, never behind where it was: the last saved clock
+  // plus its save interval and the boot time (or, without one, the image's
+  // maximum age). The downtime itself is not known and not counted.
+  uint32_t resumeAt = hostImg.savedAt + 60000 + BootAllowanceMs;
+  if (prefs.isKey("hclk")) { const uint32_t clk = prefs.getUInt("hclk", 0); if (int32_t(clk - hostImg.savedAt) >= 0) resumeAt = clk + ClockSaveMs + BootAllowanceMs; }
+  timeOffset = resumeAt - millis();
   if (radio.channel() != 1) applyChannel(1);
   use(0);
   if (!sessions[0]->restoreHost(hostImg, vnow())) { logf("host: saved room not restorable"); forgetHost(); timeOffset = 0; return; }
@@ -833,7 +847,7 @@ void loop() {
   static uint32_t pushedAt = 0, shownAt = 0, cleanAt = 0, lastPhase = 255;
   if (game->state.phase != lastPhase) { lastPhase = game->state.phase; logf("phase -> %s", modeName()); forcePush = true; }
   if (now - pushedAt >= 150) { pushedAt = now; pushState(); }
-  if (now - cleanAt >= 1000) { cleanAt = now; ws.cleanupClients(); tendNames(now); saveHost(now); watchHost(now);
+  if (now - cleanAt >= 1000) { cleanAt = now; ws.cleanupClients(); tendNames(now); saveHost(now); saveHostClock(now); watchHost(now);
     // An extra player's slot is freed once its session is idle (left, or the room ended).
     for (unsigned k = 1; k < MaxSlots; ++k) if (slotToken[k][0] && (sessions[k]->state.phase == SoulDialProtocol::Client::Discover || sessions[k]->state.phase == SoulDialProtocol::Client::Lost)) {
       slotToken[k][0] = 0; saveSlot(k); slotClient[k] = 0; sendRoles(); forcePush = true; logf("slot %u: freed", k);
