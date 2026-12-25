@@ -6,3 +6,4 @@
 - restoreHost(img, now, snapshot): optional quiet restore
 - Optional native counters (Treasure, Radiation, Monarch, Initiative, Ascend, Day/Night, Commander tax, Shield, K.O, Food)
 - Host: accept a native turn proposal into a seat without a device (a Dial passing to a deviceless player)
+- Host restore: recover lost edits from peers' DOMAIN_DIGEST (type 18) by majority, a lost turn from their turn view; atomic Monarch/Initiative transfer; radio receive tap
