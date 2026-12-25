@@ -4,3 +4,4 @@
 - Pass the turn for any seat (override)
 - Host resume: HostImage save/restore; no joiner ticket for a host
 - restoreHost(img, now, snapshot): optional quiet restore
+- Optional native counters (Treasure, Radiation, Monarch, Initiative, Ascend, Day/Night, Commander tax, Shield, K.O, Food)

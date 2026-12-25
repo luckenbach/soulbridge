@@ -10,7 +10,8 @@ st = dict(t='s', ch=1, name='Phone', deck='', couple=1, mode='idle', coord=0, bu
 clients = []; ctl = [None]
 ME = 'A1B2C3D4'
 def seat(o='00000000', n='', l=40, me=0, host=0, d=''):
-    return dict(o=o, n=n, d=d, l=l, r=1, me=me, host=host, pc=1, p=0, e=0, x=0, m=[0]*6, ca=[0]*4, cb=[0]*4)
+    return dict(o=o, n=n, d=d, l=l, r=1, me=me, host=host, pc=1, p=0, e=0, x=0, m=[0]*6, ox=[-1]*9, ca=[0]*4, cb=[0]*4)
+OPT = [3, 4, 21, 9, 17, 5, 6, 7, 18]  # main.cpp OptionalSeat order
 T0 = [None]
 async def push():
     out = dict(st); out['clk'] = int((time.time() - T0[0]) * 1000) if T0[0] else 0
@@ -21,7 +22,7 @@ async def roles():
 def room(code, coord):
     st.update(mode='joined', coord=coord, code=code, seats=4, started=0, sel=0 if coord else -1, claiming=-1, recovering=0,
               turnOn=1, turnKnown=1, active=0, canPass=0, turns=0, rej=0, conflict=0, life0=40,
-              storm=0, seat=[seat(ME, st['name'], me=1, host=1, d=st['deck']) if coord else seat('5E6F7081', 'Rowan', host=1, d='Atraxa superfriends'), seat(), seat(), seat()])
+              storm=0, dn=-1, seat=[seat(ME, st['name'], me=1, host=1, d=st['deck']) if coord else seat('5E6F7081', 'Rowan', host=1, d='Atraxa superfriends'), seat(), seat(), seat()])
 def run(cmd):
     v, *a = cmd.split(' ', 1); a = a[0] if a else ''
     if v == 'name': st['name'] = a[:15]; return True, 'Name set to %s.' % a[:15]
@@ -33,6 +34,14 @@ def run(cmd):
     if v == 'ctr':
         f = list(map(int, a.split())); i, t, d = f[:3]; ref = f[3] if len(f) > 3 else 255; x = st['seat'][i]
         if t == 20: st['storm'] = max(0, st['storm'] + d)
+        elif t == 8: st['dn'] = min(1, max(0, max(0, st['dn']) + d))
+        elif t in OPT:
+            k = OPT.index(t); toggle = t in (5, 6, 7, 18)
+            v = max(0, x['ox'][k]) + d
+            if v < 0 or (toggle and v > 1): return False, 'Not available yet.'
+            if t in (5, 6) and v:  # one holder
+                for y in st['seat']: y['ox'][k] = 0 if y['ox'][k] > 0 else y['ox'][k]
+            x['ox'][k] = v
         elif t == 10:
             k, j = ('cb', ref - 6) if ref >= 6 else ('ca', ref)
             if x[k][j] + d < 0: return False, 'Not available yet.'
