@@ -56,6 +56,13 @@ over the air.
   a game timer going backwards. SoulBridge restores quietly and keeps the clock moving
   forward. The Dial sometimes sends a forced full-resync request (type 9, marker 0xa5)
   after a gap; a plain reset with a quiet restore did not trigger one.
+- **Digests after a host restart:** a joined Dial that receives a host commit while its copy
+  of the room differs sends DOMAIN_DIGEST frames (type 18, flags 0x10|kind 1/2/3: seat,
+  type, ref, revision, value) for every value it has touched, then repeats them about every
+  12 s, together with its turn setting (17, flags 0x16, body 0 = its active seat) about every
+  5 s. A restored SoulBridge nudges it by repeating its own seat's life commit unchanged, then
+  takes newer values (and, for 30 s, a lost turn) from those reports. Serial `rxlog 1`
+  prints every received room frame.
 - **Labels:** a Soul Dial announces its own name around a fresh join and the game start,
   not on rejoin. Quick-add labels are sent before the seat is claimed and again after.
 - **Clock:** the host sends timer frames (type 15) with elapsed game time. SoulBridge
@@ -102,5 +109,8 @@ The firmware pushes JSON:
 - Commands added for several players: `hello TOKEN` (reclaims this browser's seat),
   `joinplayer` (a viewer becomes another player), `takeover TOKEN`, and `passfor` (pass the
   turn for whoever holds it).
-- `{"t":"r","ok":...,"msg":...}`: the result of a command.
+- `{"t":"r","ok":...,"msg":...}`: the result of a command. Every command gets one, or
+  "Busy: too many commands at once" when the board's queue is nearly full (space is kept
+  for connect/disconnect events).
+- `{"t":"full","msg":...}`: sent to an 11th browser just before the board closes it.
 - `{"t":"move","ch":N}`: the network is about to change channel (clients will drop).

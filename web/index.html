@@ -159,6 +159,7 @@ function connect(){
     if(m.t==='s'){S=m;if(m.clk!==undefined)clk={ms:m.clk,at:Date.now()};render()}
     else if(m.t==='role'){ctl=m.ctl;slot=m.slot;render()}
     else if(m.t==='r'){toast(m.msg)}
+    else if(m.t==='full'){toast(m.msg);retry=5000}
     else if(m.t==='move'){const b=$('banner');b.textContent=(m.ch?'Moving Wi-Fi to channel '+m.ch+'. ':'')+m.why+' Reconnect to SoulBridge if the page stops updating.';b.style.display='block'}};
 }
 // The firmware pushes at least every 10 s; a silent socket after sleep is dead.

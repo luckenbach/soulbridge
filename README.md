@@ -173,7 +173,12 @@ away and the library can be a plain dependency or submodule.
 - Passing the turn for another device while a Dial hosts uses the native turn proposal
   and has not been checked live yet.
 - **Host resume:** while the board hosts, it saves the room (about 2 KB) to flash when the
-  game changes (at most every 2 s, plus every 60 s) and saves its game clock every 5 s.
+  game changes (once edits pause for 300 ms, at least every 2 s while they go on, plus every
+  60 s) and saves its game clock every 5 s. Edits made after the last save are not lost:
+  a joined Dial reports the values it holds (DOMAIN_DIGEST), and the restored board takes
+  any newer ones, by majority when several Dials report; a turn the Dials saw but the image
+  missed is moved forward the same way. Verified on hardware: a lost life, poison or pass
+  came back within about 3–5 s of the Dial rejoining.
   After a reboot or reflash it restores the room within about a second, with the same
   code, room ID and revisions. Joined Dials and this board's other phones carry on
   (verified with a Soul Dial and a quick-added player). The restore is quiet: no full-state
@@ -182,6 +187,10 @@ away and the library can be a plain dependency or submodule.
   no other device or player rejoins within 45 s ends itself; leaving or hosting a new
   room clears it.
 - Up to four players per board. There is no Wi-Fi client mode, and the page is HTTP only.
+- Up to 10 browsers at once. Another one is told the board is full and closed, rather than
+  the oldest (often the main player's phone) being dropped. A browser that stops reading
+  for 10 s is closed. A burst of commands beyond what the board can queue is answered
+  "Busy", never dropped silently.
 - After a reboot the board resumes its seat from a saved ticket. Leaving the room clears it.
 - A Soul Dial can own several seats ("quick add" players on the Dial). Those seats show
   the Dial's per-seat labels, or "Player N" when a label is empty, and are tagged
