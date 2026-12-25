@@ -415,7 +415,7 @@ Result execute(const char* line) {
     // ctr SEAT TYPE DELTA [REF]: TYPE per OpenLifeCounter::Counter; REF for commander damage
     unsigned ref = 255;
     if (sscanf(args, "%u %u %d %u", &a, &b, &d, &ref) < 3 || !d || d < -99 || d > 99) return res(false, "ctr SEAT TYPE DELTA [REF]");
-    const bool okType = b == Poison || b == Energy || b == Experience || b == Commander || (b >= WhiteMana && b <= ColorlessMana) || b == Storm;
+    const bool okType = b == Poison || b == Commander || SoulDialProtocol::Client::extraIndex(b) >= 0;
     if (!okType) return res(false, "Unknown counter.");
     if (b == Commander && ref == 255) return res(false, "Commander damage needs a source seat.");
     if (b != Commander) ref = 255;
@@ -593,6 +593,8 @@ const char* modeName() {
   if (s.phase == SoulDialProtocol::Client::Lost) return "lost";
   return "idle";
 }
+// Per-seat optional counters sent to the page as "ox" (Day/Night is room-wide: "dn").
+static const uint8_t OptionalSeat[] = {Treasure, Radiation, Food, CommanderTax, Shield, Monarch, Initiative, Ascend, KnockedOut};
 size_t buildState(char* out, size_t cap) {
   const auto& s = game->state; const bool coord = game->isCoordinator(); const bool act = game->active();
   size_t n = 0; char tmp[64];
@@ -611,7 +613,8 @@ size_t buildState(char* out, size_t cap) {
         s.key, s.seats, s.started, s.selected, s.claiming, s.recovering, s.turnEnabled, s.turnKnown, s.activePlayer, s.canPass(),
         s.phase == SoulDialProtocol::Client::Joined && s.started && !s.recovering && s.selected >= 0 && s.turnEnabled && s.turnKnown && !s.turnPending,
         (unsigned long)game->totalTurns(), s.rejectReason, s.resumeConflict, s.startingLife);
-    if (act) { const auto* st = game->counter(0, Storm, 255); PUT("\"storm\":%d,", st && st->known ? int(st->value) : -1); }
+    if (act) { const auto* st = game->counter(0, Storm, 255); PUT("\"storm\":%d,", st && st->known ? int(st->value) : -1);
+      const auto* dn = game->counter(0, DayNight, 255); PUT("\"dn\":%d,", dn && dn->known ? int(dn->value) : -1); }
     PUT("\"seat\":[");
     for (unsigned i = 0; act && i < s.seats && i < 4; ++i) {
       const char* nm = coord ? game->coordinator.names[i] : s.seatNames[i];
@@ -624,6 +627,9 @@ size_t buildState(char* out, size_t cap) {
       auto val = [&](unsigned type, unsigned ref) { const auto* c = game->counter(i, type, ref); return c && c->known ? int(c->value) : -1; };
       PUT("\"p\":%d,\"e\":%d,\"x\":%d,\"m\":[", val(Poison, 255), val(Energy, 255), val(Experience, 255));
       for (unsigned t = WhiteMana; t <= ColorlessMana; ++t) PUT("%s%d", t == WhiteMana ? "" : ",", val(t, 255));
+      // Optional counters, in OptionalSeat order; -1 = nobody added it to this seat.
+      PUT("],\"ox\":[");
+      for (unsigned k = 0; k < sizeof OptionalSeat; ++k) PUT("%s%d", k ? "," : "", val(OptionalSeat[k], 255));
       PUT("],\"ca\":[");  // commander A damage received from each source seat
       for (unsigned src = 0; src < s.seats; ++src) PUT("%s%d", src ? "," : "", val(Commander, src));
       PUT("],\"cb\":[");  // commander B (partner) damage, source + 6

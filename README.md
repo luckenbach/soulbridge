@@ -9,7 +9,7 @@ the game as a player:
 - list nearby rooms, host a room (4-hex code, 2-4 seats, 20/30/40 life) or join one
 - set your name and deck/commander label, claim a seat, and start the game (host)
 - see every seat live: name, deck, life, whose turn it is, and poison, commander
-  damage, energy, partner and "out" badges
+  damage, energy, partner, "out", Monarch, Initiative and City's blessing badges
 - every seat of the room is a player: seats without a device appear as "Player N" (as on
   the Dial) with life and counters anyone can edit, and their turns can be passed
 - change life (±1/±5) for any seat, and pass the turn. If someone else holds the turn (a
@@ -17,9 +17,11 @@ the game as a player:
 - host a room that Soul Dials join, including Dials that "quick add" extra players
 - seat several phones on one board: each extra browser taps "Join as a player" and gets
   its own seat (the board runs one virtual device per player)
-- open the per-player sheet for poison, energy, experience, the W/U/B/R/G/C mana
-  pool and commander damage taken from each opponent (A and B for partners)
-- use shared Storm and the game clock in the header, toggle turn tracking, and
+- open the per-player sheet for poison, energy, experience, Treasure, Food, Radiation,
+  commander tax, Shield, the W/U/B/R/G/C mana pool, commander damage taken from each
+  opponent (A and B for partners), and the Monarch, Initiative, City's blessing and K.O
+  markers (Monarch and Initiative move to whoever takes them)
+- use shared Storm, Day/Night and the game clock in the header, toggle turn tracking, and
   choose whether commander damage also lowers life (on by default, as the Dial does)
 
 The board's first browser is its main player (hosts and joins rooms). Up to three more
@@ -113,6 +115,9 @@ scan | tune CH | rooms | status | json
 
 `ctr` types: 0 poison, 1 energy, 2 experience, 10 commander damage (REF = source
 seat, or source+6 for the partner commander), 11-16 W/U/B/R/G/C mana, 20 Storm.
+Optional (a seat has one only once someone adds it, as on the Dial): 3 Treasure,
+4 Radiation, 5 Monarch, 6 Initiative, 7 City's blessing, 8 Day/Night (room-wide),
+9 commander tax, 17 Shield, 18 K.O, 21 Food. Markers (5-8, 18) are 0 or 1.
 
 ## How it works
 
@@ -162,6 +167,9 @@ away and the library can be a plain dependency or submodule.
     mana, partner and turns, both ways
   - hosting a room a Dial joins, including a Dial quick-adding a player
   - two players on one board, and passing the turn for another device's seat
+- The optional counters (Treasure, Monarch, Day/Night and the rest) follow the Dial
+  firmware's counter table and pass the library tests, but have not been checked
+  against a Dial yet. Custom counters (type 19) are not supported.
 - Passing the turn for another device while a Dial hosts uses the native turn proposal
   and has not been checked live yet.
 - **Host resume:** while the board hosts, it saves the room (about 2 KB) to flash when the
