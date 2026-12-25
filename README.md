@@ -12,15 +12,21 @@ the game as a player:
   damage, energy, partner and "out" badges
 - every seat of the room is a player: seats without a device appear as "Player N" (as on
   the Dial) with life and counters anyone can edit, and their turns can be passed
-- change life (±1/±5) for any seat, and pass the turn
+- change life (±1/±5) for any seat, and pass the turn. If someone else holds the turn (a
+  Dial, another phone, a player who forgot), "Pass for NAME…" overrides it after a confirm
+- host a room that Soul Dials join, including Dials that "quick add" extra players
+- seat several phones on one board: each extra browser taps "Join as a player" and gets
+  its own seat (the board runs one virtual device per player)
 - open the per-player sheet for poison, energy, experience, the W/U/B/R/G/C mana
   pool and commander damage taken from each opponent (A and B for partners)
 - use shared Storm and the game clock in the header, toggle turn tracking, and
   choose whether commander damage also lowers life (on by default, as the Dial does)
 
-The board is the player: one physical participant per device, as in the
-underlying protocol. A second browser on the same network gets a read-only view,
-with a "Take over" button.
+The board's first browser is its main player (hosts and joins rooms). Up to three more
+browsers can each join the same room as their own player, with their own seat, name and
+edits. Each player is a separate virtual device with its own sender id, so the room sees
+ordinary players. Any other browser is a read-only viewer, with "Join as a player" and
+"Take over". A phone keeps its seat across sleep and reload.
 
 > **Unofficial.** SoulBridge is an independent community project. It is not made,
 > endorsed or supported by the maker of Soul Dial. "Soul Dial" is used only to
@@ -151,12 +157,15 @@ away and the library can be a plain dependency or submodule.
 
 ## Known limitations
 
-- **Verified with a Soul Dial (firmware 674f32b9) on the HUZZAH32:** joining a Dial-hosted
-  room from the phone, seats and turns, and life changes. Counters, mana, commander
-  damage, Storm and partner use the library's tested paths and the documented wire
-  format, but are still being checked live against a Dial.
-- One player per board. There is no Wi-Fi client mode (no internet while connected)
-  and the page is HTTP only.
+- **Verified with a Soul Dial (firmware 674f32b9) on the HUZZAH32:**
+  - joining a Dial-hosted room: seats, names, life, counters, commander damage, Storm,
+    mana, partner and turns, both ways
+  - hosting a room a Dial joins, including a Dial quick-adding a player
+  - two players on one board, and passing the turn for another device's seat
+- Passing the turn for another device while a Dial hosts uses the native turn proposal
+  and has not been checked live yet.
+- If the board reboots while it hosts, that game is lost (host resume is in progress).
+- Up to four players per board. There is no Wi-Fi client mode, and the page is HTTP only.
 - After a reboot the board resumes its seat from a saved ticket. Leaving the room clears it.
 - A Soul Dial can own several seats ("quick add" players on the Dial). Those seats show
   the Dial's per-seat labels, or "Player N" when a label is empty, and are tagged

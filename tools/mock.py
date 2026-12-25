@@ -48,11 +48,13 @@ def run(cmd):
         i = int(a); st['seat'][i] = seat(ME, st['name'], me=1, d=st['deck']); st['sel'] = i; return True, 'Claim sent for seat %d.' % (i+1)
     if v == 'start':
         st['seat'][1] = seat('5E6F7081', 'Rowan', d='Atraxa superfriends'); st['seat'][2] = seat('92A3B4C5', 'Mika', d='Mono red goblins')
-        st.update(started=1, turns=1, canPass=1); T0[0] = time.time(); return True, 'Game starting.'
+        st.update(started=1, turns=1, canPass=1, canPassAny=1); T0[0] = time.time(); return True, 'Game starting.'
     if v == 'life':
         i, d = map(int, a.split()); st['seat'][i]['l'] += d; return True, 'Seat %d %+d sent.' % (i+1, d)
     if v == 'pass':
         st['active'] = (st['active'] + 1) % st['seats']; st['canPass'] = int(st['active'] == st['sel'] or st['seat'][st['active']]['o'] == '00000000'); st['turns'] += 1; return True, 'Turn passed.'
+    if v == 'passfor':
+        st['active'] = (st['active'] + 1) % st['seats']; st['canPass'] = int(st['active'] == st['sel'] or st['seat'][st['active']]['o'] == '00000000'); st['turns'] += 1; return True, 'Turn passed (override).'
     if v == 'leave': st.update(mode='idle', coord=0); return True, 'Left the room.'
     if v == 'scan': return True, 'Scanning all channels.'
     return False, 'Unknown command.'

@@ -92,7 +92,9 @@ body.sheet-open #sheetBack{display:block}body.sheet-open #sheet{transform:none}
 <header><span id="dot" class="dot"></span><h1>SoulBridge</h1><span id="ch" class="pill">ch –</span><span id="role" class="pill">…</span></header>
 <div id="link" class="hidden">Reconnecting…</div>
 <div id="banner"></div>
-<section id="viewer" class="hidden"><div class="row"><div>Another browser is the player. You are watching.</div><button class="fit" id="take">Take over</button></div></section>
+<section id="viewer" class="hidden"><div>You are watching.</div>
+<div class="row" style="margin-top:10px"><button class="pri" id="joinp">Join as a player</button><button class="fit" id="take">Take over</button></div>
+<div class="hint">"Join as a player" gives this phone its own seat in the room. "Take over" makes it the board's main player.</div></section>
 
 <div id="idle">
 <section><div class="row" style="margin-bottom:10px"><h2 style="margin:0">Rooms nearby</h2><button class="fit act" id="refresh">Refresh</button></div>
@@ -125,7 +127,7 @@ body.sheet-open #sheetBack{display:block}body.sheet-open #sheet{transform:none}
 <section class="act" id="opts"><h2>You</h2>
 <div class="row"><input id="name" maxlength="15" autocomplete="off" autocapitalize="words" placeholder="Player name"><button class="fit pri" id="saveName">Save</button></div>
 <div class="row" style="margin-top:8px"><input id="deck" maxlength="27" autocomplete="off" placeholder="Deck / commander (optional)"><button class="fit" id="saveDeck">Save</button></div>
-<label class="switch" style="margin-top:6px"><span>Commander damage also lowers life</span><input type="checkbox" id="couple"></label>
+<label class="switch" id="coupleRow" style="margin-top:6px"><span>Commander damage also lowers life</span><input type="checkbox" id="couple"></label>
 <label class="switch" id="turnRow"><span>Turn tracking</span><input type="checkbox" id="turnsOn"></label>
 </section>
 
@@ -135,7 +137,7 @@ body.sheet-open #sheetBack{display:block}body.sheet-open #sheet{transform:none}
 <script>
 const $=id=>document.getElementById(id);
 const MANA=[['W','White','--mW'],['U','Blue','--mU'],['B','Black','--mB'],['R','Red','--mR'],['G','Green','--mG'],['C','Colorless','--mC']];
-let ws,S=null,ctl=false,sheetSeat=null,dirty={},retry=500,tt,clk=null;
+let ws,S=null,ctl=false,slot=-1,sheetSeat=null,dirty={},retry=500,tt,clk=null;
 function toast(m){const t=$('toast');t.textContent=m;t.classList.add('show');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('show'),2600)}
 function send(c){if(!ws||ws.readyState!==1){toast('Not connected');return}if(!ctl){toast('View only');return}ws.send(c)}
 // Player token: a phone that slept reclaims the player role on reconnect.
@@ -153,7 +155,7 @@ function connect(){
   sock.onclose=()=>{if(ws!==sock)return;setLink(false);timer=setTimeout(connect,retry);retry=Math.min(retry*2,5000)};
   sock.onmessage=e=>{lastMsg=Date.now();let m;try{m=JSON.parse(e.data)}catch(_){return}
     if(m.t==='s'){S=m;if(m.clk!==undefined)clk={ms:m.clk,at:Date.now()};render()}
-    else if(m.t==='role'){ctl=m.ctl;render()}
+    else if(m.t==='role'){ctl=m.ctl;slot=m.slot;render()}
     else if(m.t==='r'){toast(m.msg)}
     else if(m.t==='move'){const b=$('banner');b.textContent=(m.ch?'Moving Wi-Fi to channel '+m.ch+'. ':'')+m.why+' Reconnect to SoulBridge if the page stops updating.';b.style.display='block'}};
 }
@@ -175,10 +177,11 @@ function render(){
   if(!S)return;
   document.body.classList.toggle('ro',!ctl);
   $('viewer').classList.toggle('hidden',ctl);
-  $('role').textContent=ctl?'Player':'View only';$('role').classList.toggle('ctl',ctl);
+  $('role').textContent=ctl?(slot>0?'Player '+(slot+1)+' on this board':'Player'):'View only';
+  $('joinp').classList.toggle('hidden',!S.extra);$('role').classList.toggle('ctl',ctl);
   $('ch').textContent='ch '+S.ch+(S.scan?' · scanning':'');
   setVal('name',S.name);setVal('deck',S.deck||'');
-  $('couple').checked=!!S.couple;
+  $('couple').checked=!!S.couple;$('coupleRow').classList.toggle('hidden',slot>0);
   const inRoom=S.mode==='joining'||S.mode==='joined';
   $('idle').classList.toggle('hidden',inRoom||S.mode==='lost');
   $('room').classList.toggle('hidden',!inRoom);
@@ -226,8 +229,12 @@ function renderRoom(){
   $('tapHint').classList.toggle('hidden',!S.started);
   $('lifeBox').classList.toggle('hidden',!S.started||S.sel<0);
   document.querySelectorAll('[data-me]').forEach(b=>b.disabled=!canEdit());
-  $('pass').classList.toggle('hidden',!S.started||!S.turnOn);$('pass').disabled=!S.canPass;
-  $('pass').textContent=S.canPass&&seats[S.active]&&S.active!==S.sel?'Pass for '+seatName(S.active):'Pass turn';
+  $('pass').classList.toggle('hidden',!S.started||!S.turnOn);
+  // Someone else's turn (a Dial, another phone, even another player on this board): the
+  // main button becomes the deliberate override, with a confirm.
+  const override=!S.canPass&&S.canPassAny&&seats[S.active]&&S.active!==S.sel;
+  $('pass').disabled=!S.canPass&&!override;$('pass').dataset.override=override?'1':'';
+  $('pass').textContent=override?'Pass for '+seatName(S.active)+'…':S.canPass&&seats[S.active]&&S.active!==S.sel?'Pass for '+seatName(S.active):'Pass turn';
   $('start').classList.toggle('hidden',!S.coord||S.started);
   $('start').disabled=!seats.some((x,i)=>i>0&&x.o!==FREE);
 }
@@ -259,12 +266,17 @@ function renderSheet(){
     if(two)h+=ctrRow('from '+esc(seatName(o.j))+' · B','partner commander',x.cb[o.j],'ctr '+i+' 10',21).replace(/data-c="ctr (\d+) 10 (-?1)"/g,'data-c="ctr $1 10 $2 '+(o.j+6)+'"');
   }
   h+='<div class="hint">'+(S.couple?'Commander damage also lowers life (change under You).':'Commander damage does not change life.')+'</div>';
+  // Override: pass the turn for whoever holds it (a Dial or another phone), deliberately.
+  if(S.started&&S.turnOn&&i===S.active&&!(S.canPass&&(me||x.o===FREE))&&ctl)
+    h+='<button class="bad act" id="passFor" style="width:100%;margin-top:12px"'+(S.canPassAny?'':' disabled')+'>Pass turn for '+esc(seatName(i))+'</button>'+
+       '<div class="hint">Takes control of the turn: use it when that player forgot to pass.</div>';
   const canPartner=ctl&&S.sel>=0&&(me||S.coord);
   h+='<label class="switch'+(canPartner?'':' hidden')+'" style="margin-top:8px"><span>Partner commanders (two)</span><input type="checkbox" id="partnerSw"'+(x.pc===2?' checked':'')+'></label>';
   // Partner adds "· B" rows for damage this player's second commander deals: they live in the other players' sheets.
   if(x.pc===2)h+='<div class="hint">Partner on: other players\' sheets now have a "from '+esc(seatName(i))+' · B" row for this player\'s second commander.</div>';
   $('sheet').innerHTML=h;
   const sw=$('partnerSw');if(sw)sw.onchange=()=>send('partner '+i+' '+(sw.checked?1:0));
+  const pf=$('passFor');if(pf)pf.onclick=()=>{if(confirm('Pass the turn for '+seatName(i)+'? This overrides their device.'))send('passfor')};
   $('closeSheet').onclick=closeSheet;
 }
 function openSheet(i){sheetSeat=i;document.body.classList.add('sheet-open');renderSheet()}
@@ -290,11 +302,12 @@ $('scan').onclick=()=>{if(confirm('Scan channels 1-11? Wi-Fi drops for about 12 
 function rndCode(){return Math.floor(Math.random()*65535+1).toString(16).toUpperCase().padStart(4,'0')}
 $('code').value=rndCode();
 $('host').onclick=()=>{const c=$('code').value.trim().toUpperCase();if(!/^[0-9A-F]{4}$/.test(c)||c==='0000'){toast('Code: 4 hex digits (0-9, A-F)');return}send('host '+c+' '+$('seatsN').value+' '+$('lifeN').value)};
-$('leave').onclick=()=>{if(confirm('Leave this room?'))send('leave')};
+$('leave').onclick=()=>{if(confirm(slot>0?'Leave your seat?':'Leave this room? Other players on this board leave too.'))send('leave')};
 $('back').onclick=()=>send('leave');
-$('pass').onclick=()=>send('pass');
+$('pass').onclick=()=>{if($('pass').dataset.override){if(confirm('Pass the turn for '+seatName(S.active)+'? This overrides their device.'))send('passfor')}else send('pass')};
 $('start').onclick=()=>send('start');
 $('take').onclick=()=>{if(ws&&ws.readyState===1)ws.send('takeover '+TOKEN)};
+$('joinp').onclick=()=>{if(ws&&ws.readyState===1)ws.send('joinplayer')};
 setInterval(tickClock,1000);
 connect();
 </script>
