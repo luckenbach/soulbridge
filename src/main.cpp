@@ -51,11 +51,17 @@ bool coupleCommander = true;  // commander damage also lowers life (Soul Dial de
 // ---------------------------------------------------------------- web inbox
 struct Inbox { uint32_t client; uint8_t kind; char text[96]; };  // kind 0 connect, 1 disconnect, 2 text
 QueueHandle_t inbox;
-static const unsigned MaxClients = 8;
+// Commands are refused with "busy" once only InboxReserve slots are left, so
+// connect/disconnect events always fit (a lost disconnect could leave a dead
+// browser as the main player; checkClients() also catches those).
+static const unsigned InboxSize = 32, InboxReserve = 6;
+// Browsers beyond MaxClients are told so and closed at connect; the library's
+// own cleanup (which closes the OLDEST socket, often the main player) never runs.
+static const unsigned MaxClients = 10;
 uint32_t clients[MaxClients] = {};   // connected ws ids, oldest first
 uint32_t slotClient[MaxSlots] = {};  // ws id acting as each slot's player; 0 = none
 #define controller slotClient[0]
-struct ClientInfo { uint32_t id; char token[24]; } clientInfo[MaxClients] = {};
+struct ClientInfo { uint32_t id; char token[24]; uint32_t fullSince; } clientInfo[MaxClients] = {};
 ClientInfo* infoOf(uint32_t id) { for (auto& c : clientInfo) if (c.id == id) return &c; return nullptr; }
 int slotOfClient(uint32_t id) { for (unsigned k = 0; k < MaxSlots; ++k) if (slotClient[k] == id) return int(k); return -1; }
 // The player's browser keeps a random token (localStorage) and sends it in
@@ -199,13 +205,15 @@ void restoreResume() {
 }
 
 // --------------------------------------------------------------- host resume
-// While slot 0 hosts, its room is saved to NVS when it changes (at most every
-// 2 s, and every 60 s to keep the clock fresh). After a reboot it is restored
-// with the same code/term/stamp/revisions, so joined Dials and phones carry on.
+// While slot 0 hosts, its room is saved to NVS when it changes: once edits pause
+// for 300 ms (a burst of taps is one write), at least every 2 s while they go
+// on, and every 60 s to keep the clock fresh. After a reboot it is restored
+// with the same code/term/stamp/revisions, so joined Dials and phones carry on;
+// edits made after the last save come back from the Dials' digests (library).
 // If no other device is heard within 45 s the room is dropped (stale image).
 void leaveExtras(uint32_t now);
 Session::HostImage hostImg;  // static scratch (~2 KB)
-uint32_t hostKey = 0, hostSavedAt = 0, hostRestoredAt = 0; bool hostWatch = false;
+uint32_t hostKey = 0, hostSavedAt = 0, hostRestoredAt = 0, hostSeenKey = 0, hostChangedAt = 0; bool hostWatch = false;
 void forgetHost() { if (prefs.isKey("host")) prefs.remove("host"); if (prefs.isKey("hclk")) prefs.remove("hclk"); hostKey = 0; hostWatch = false; }
 // The room clock must never run backwards across a restore: a Soul Dial took a
 // timer that went back (image saved up to 60 s earlier) as a new game and showed
@@ -221,8 +229,9 @@ void saveHost(uint32_t now) {
   Session* h = sessions[0];
   if (!h->isCoordinator()) return;
   const uint32_t key = h->hostChangeKey();
+  if (key != hostSeenKey) { hostSeenKey = key; hostChangedAt = now; }
   const bool changed = key != hostKey;
-  if (!(changed && now - hostSavedAt >= 2000) && !(now - hostSavedAt >= 60000)) return;
+  if (!(changed && (now - hostChangedAt >= 300 || now - hostSavedAt >= 2000)) && !(now - hostSavedAt >= 60000)) return;
   if (!h->hostImage(hostImg, now)) return;
   prefs.putBytes("host", &hostImg, sizeof hostImg); hostKey = key; hostSavedAt = now;
 }
@@ -239,7 +248,7 @@ void restoreHostRoom() {
   if (radio.channel() != 1) applyChannel(1);
   use(0);
   if (!sessions[0]->restoreHost(hostImg, vnow(), false)) { logf("host: saved room not restorable"); forgetHost(); timeOffset = 0; return; }
-  hostKey = sessions[0]->hostChangeKey(); hostSavedAt = hostRestoredAt = vnow(); hostWatch = true;
+  hostKey = hostSeenKey = sessions[0]->hostChangeKey(); hostSavedAt = hostRestoredAt = vnow(); hostWatch = true;
   char m[96]; snprintf(m, sizeof m, "Resumed hosting %04X.", sessions[0]->state.key); setNote(m);
 }
 // Drop a restored room nobody else is in any more.
@@ -395,6 +404,13 @@ void leaveExtras(uint32_t now) {
   }
 }
 
+void rxTap(const SoulDialProtocol::Packet& p, const uint8_t*, int8_t rssi) {
+  if (isLocal(p.senderId) || p.type == 25) return;  // skip our own sessions and POWER_TIMING
+  char b[19]; for (unsigned i = 0; i < 9; ++i) snprintf(b + 2 * i, 3, "%02x", p.body[i]);
+  logf("rx %08lX t%u f%02x seq %04x ctx %02x%02x%02x%02x%02x body %s rssi %d", (unsigned long)p.senderId, p.type, p.flags, p.sequence,
+       p.context[0], p.context[1], p.context[2], p.context[3], p.context[4], b, rssi);
+}
+
 Result execute(const char* line) {
   const uint32_t now = vnow();
   char verb[12] = ""; int n = 0; sscanf(line, "%11s%n", verb, &n);
@@ -419,6 +435,7 @@ Result execute(const char* line) {
     if (!okType) return res(false, "Unknown counter.");
     if (b == Commander && ref == 255) return res(false, "Commander damage needs a source seat.");
     if (b != Commander) ref = 255;
+    if (game->active() && (a >= game->state.seats || (b == Commander && ref % 6 >= game->state.seats))) return res(false, "There is no seat %u in this room.", (a >= game->state.seats ? a : ref % 6) + 1);
     return game->adjustCounter(a, b, d, now, ref, coupleCommander) ? res(true, "%+d sent.", d) : res(false, SYNC_HINT);
   }
   if (is("partner")) {
@@ -447,6 +464,10 @@ Result execute(const char* line) {
   if (is("snap")) {  // snap: the host pushes a full state snapshot now (serial diagnostics)
     if (!game->isCoordinator()) return res(false, "Only while hosting.");
     game->coordinator.requestSnapshot(); return res(true, "Full snapshot requested.");
+  }
+  if (is("rxlog")) {  // rxlog 0|1: print every room frame from other devices (serial diagnostics)
+    if (sscanf(args, "%u", &a) != 1) return res(false, "rxlog 0|1");
+    radio.tap = a ? rxTap : nullptr; return res(true, a ? "Logging received frames." : "Frame log off.");
   }
   if (is("json")) { Serial.println(lastState[curSlot]); return res(true, "ok"); }
   if (is("slot")) {  // slot K: following serial commands act as slot K's player (serial debugging)
@@ -498,10 +519,12 @@ Result execute(const char* line) {
   }
   if (is("c") || is("claim")) {
     if (sscanf(args, "%u", &a) != 1) return res(false, "claim SEAT");
+    if (game->active() && a >= game->state.seats) return res(false, "There is no seat %u in this room.", a + 1);
     return game->claim(a, now) ? res(true, "Claim sent for seat %u.", a + 1) : res(false, "Can't claim that seat now.");
   }
   if (is("life") || is("L")) {
     if (sscanf(args, "%u %d", &a, &d) != 2 || !d || d < -99 || d > 99) return res(false, "life SEAT DELTA");
+    if (game->active() && a >= game->state.seats) return res(false, "There is no seat %u in this room.", a + 1);
     return game->adjustSeat(a, d, now) ? res(true, "Seat %u %+d sent.", a + 1, d) : res(false, SYNC_HINT);
   }
   if (is("q") || is("leave")) {
@@ -670,16 +693,25 @@ void pushState() {
 }
 
 // --------------------------------------------------------------- web setup
-void onWs(AsyncWebSocket*, AsyncWebSocketClient* c, AwsEventType type, void* arg, uint8_t* data, size_t len) {
+// Runs in the AsyncTCP task: no Session access, only the inbox and this client.
+void onWs(AsyncWebSocket* server, AsyncWebSocketClient* c, AwsEventType type, void* arg, uint8_t* data, size_t len) {
   Inbox m{}; m.client = c->id();
-  if (type == WS_EVT_CONNECT) m.kind = 0;
-  else if (type == WS_EVT_DISCONNECT) m.kind = 1;
+  if (type == WS_EVT_CONNECT) {
+    if (server->count() > MaxClients) {
+      c->text("{\"t\":\"full\",\"msg\":\"Too many browsers are connected to SoulBridge. Close one, then reload.\"}");
+      c->close(); return;
+    }
+    m.kind = 0;
+  } else if (type == WS_EVT_DISCONNECT) m.kind = 1;
   else if (type == WS_EVT_DATA) {
     auto* info = static_cast<AwsFrameInfo*>(arg);
     if (!info->final || info->index || info->len != len || info->opcode != WS_TEXT) return;
+    if (uxQueueSpacesAvailable(inbox) <= InboxReserve) {
+      c->text("{\"t\":\"r\",\"ok\":false,\"cmd\":\"\",\"msg\":\"Busy: too many commands at once. Try again.\"}"); return;
+    }
     m.kind = 2; const size_t k = len < sizeof m.text - 1 ? len : sizeof m.text - 1; memcpy(m.text, data, k); m.text[k] = 0;
   } else return;
-  xQueueSend(inbox, &m, 0);
+  xQueueSend(inbox, &m, m.kind == 2 ? 0 : pdMS_TO_TICKS(20));
 }
 void servePage(AsyncWebServerRequest* r) {
   Serial.printf("http: page for %s\n", r->client()->remoteIP().toString().c_str());
@@ -704,25 +736,49 @@ void notFound(AsyncWebServerRequest* r) {
   r->send(404, "text/plain", "Not here. Open http://soulbridge.local/ or http://192.168.4.1/");
 }
 
+void dropClient(uint32_t client, const char* why) {
+  bool known = false;
+  for (auto& id : clients) if (id == client) { id = 0; known = true; }
+  if (auto* c = infoOf(client)) { *c = ClientInfo{}; known = true; }
+  if (!known) return;
+  logf("ws: client %lu %s", (unsigned long)client, why);
+  // Keep slot tokens: a sleeping phone reclaims its seat when it wakes.
+  // Without a token (older page), hand slot 0 to the oldest viewer.
+  for (unsigned k = 0; k < MaxSlots; ++k) if (slotClient[k] == client) {
+    slotClient[k] = 0;
+    if (!k && !controllerToken[0]) for (auto id : clients) if (id && slotOfClient(id) < 0) { controller = id; break; }
+  }
+  sendRoles();
+}
+// Once a second: forget sockets that are gone (a missed disconnect event), and
+// close ones that stopped reading (their send queue full for 10 s).
+void checkClients(uint32_t now) {
+  for (auto& c : clientInfo) {
+    if (!c.id) continue;
+    AsyncWebSocketClient* w = ws.client(c.id);
+    if (!w || w->status() != WS_CONNECTED) { dropClient(c.id, "gone"); continue; }
+    if (!w->queueIsFull()) { c.fullSince = 0; continue; }
+    if (!c.fullSince) c.fullSince = now ? now : 1;
+    else if (now - c.fullSince >= 10000) { logf("ws: client %lu stalled; closing it", (unsigned long)c.id); w->close(); dropClient(c.id, "closed"); }
+  }
+}
+
 void handleInbox() {
   Inbox m;
   while (xQueueReceive(inbox, &m, 0) == pdTRUE) {
     if (m.kind == 0) {
-      for (auto& id : clients) if (!id) { id = m.client; break; }
-      for (auto& c : clientInfo) if (!c.id) { c.id = m.client; c.token[0] = 0; break; }
+      bool placed = false;
+      for (auto& id : clients) if (!id) { id = m.client; placed = true; break; }
+      for (auto& c : clientInfo) if (!c.id) { c = ClientInfo{}; c.id = m.client; break; }
+      if (!placed) {  // the table is full of sockets not yet seen gone: refuse rather than starve
+        if (AsyncWebSocketClient* w = ws.client(m.client)) { w->text("{\"t\":\"full\",\"msg\":\"SoulBridge is busy. Reload in a moment.\"}"); w->close(); }
+        if (auto* c = infoOf(m.client)) *c = ClientInfo{};
+        continue;
+      }
       logf("ws: client %lu connected", (unsigned long)m.client);
       sendRole(m.client); forcePush = true;  // role is settled by its hello
     } else if (m.kind == 1) {
-      for (auto& id : clients) if (id == m.client) id = 0;
-      if (auto* c = infoOf(m.client)) *c = ClientInfo{};
-      logf("ws: client %lu left", (unsigned long)m.client);
-      // Keep slot tokens: a sleeping phone reclaims its seat when it wakes.
-      // Without a token (older page), hand slot 0 to the oldest viewer.
-      for (unsigned k = 0; k < MaxSlots; ++k) if (slotClient[k] == m.client) {
-        slotClient[k] = 0;
-        if (!k && !controllerToken[0]) for (auto id : clients) if (id && slotOfClient(id) < 0) { controller = id; break; }
-      }
-      sendRoles();
+      dropClient(m.client, "left");
     } else {
       char tok[24] = ""; const bool hello = !strncmp(m.text, "hello", 5) && (m.text[5] == 0 || m.text[5] == ' ');
       const bool take = !strncmp(m.text, "takeover", 8) && (m.text[8] == 0 || m.text[8] == ' ');
@@ -786,7 +842,7 @@ void setup() {
   String saved = prefs.isKey("name") ? prefs.getString("name", "Phone") : String("Phone"); snprintf(playerName, sizeof playerName, "%s", saved.c_str());
   if (prefs.isKey("deck")) snprintf(deckName, sizeof deckName, "%s", prefs.getString("deck", "").c_str());
   if (prefs.isKey("couple")) coupleCommander = prefs.getBool("couple", true);
-  inbox = xQueueCreate(16, sizeof(Inbox));
+  inbox = xQueueCreate(InboxSize, sizeof(Inbox));
 
   WiFi.persistent(false);
   WiFi.mode(WIFI_AP_STA);
@@ -854,10 +910,11 @@ void loop() {
     if (ch == '\n') { command[used] = 0; if (used) { use(serialSlot); const Result r = execute(command); use(0); Serial.println(r.msg); } used = 0; }
     else if (used < sizeof command - 1) command[used++] = ch;
   }
-  static uint32_t pushedAt = 0, shownAt = 0, cleanAt = 0, lastPhase = 255;
+  static uint32_t pushedAt = 0, shownAt = 0, cleanAt = 0, saveAt = 0, lastPhase = 255;
   if (game->state.phase != lastPhase) { lastPhase = game->state.phase; logf("phase -> %s", modeName()); forcePush = true; }
   if (now - pushedAt >= 150) { pushedAt = now; pushState(); }
-  if (now - cleanAt >= 1000) { cleanAt = now; ws.cleanupClients(); tendNames(now); saveHost(now); saveHostClock(now); watchHost(now);
+  if (now - saveAt >= 100) { saveAt = now; saveHost(now); }
+  if (now - cleanAt >= 1000) { cleanAt = now; ws.cleanupClients(MaxClients + 4); checkClients(now); tendNames(now); saveHostClock(now); watchHost(now);
     // An extra player's slot is freed once its session is idle (left, or the room ended).
     for (unsigned k = 1; k < MaxSlots; ++k) if (slotToken[k][0] && (sessions[k]->state.phase == SoulDialProtocol::Client::Discover || sessions[k]->state.phase == SoulDialProtocol::Client::Lost)) {
       slotToken[k][0] = 0; saveSlot(k); slotClient[k] = 0; sendRoles(); forcePush = true; logf("slot %u: freed", k);
