@@ -46,6 +46,13 @@ over the air.
   A native host stays silent to a life repair whose revision and value already match.
 - **Room stamp:** a native host moves the room stamp at game start. A resume ticket saved
   in the lobby still rejoins when the term matches, and the new stamp is adopted.
+- **Host restore and the Dial's start screen:** a joined Soul Dial rides out a host gap of
+  about 2 s without rejoining. Two things made it re-run its game-start ("pick a face")
+  screen mid-game. One was a full state snapshot (legacy counter inits, per-player totals,
+  'S' seed, game-ID frames), the same burst it gets at game start. The other may have been
+  a game timer going backwards. SoulBridge restores quietly and keeps the clock moving
+  forward. The Dial sometimes sends a forced full-resync request (type 9, marker 0xa5)
+  after a gap; a plain reset with a quiet restore did not trigger one.
 - **Labels:** a Soul Dial announces its own name around a fresh join and the game start,
   not on rejoin. Quick-add labels are sent before the seat is claimed and again after.
 - **Clock:** the host sends timer frames (type 15) with elapsed game time. SoulBridge

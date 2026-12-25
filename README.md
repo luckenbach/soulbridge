@@ -164,7 +164,15 @@ away and the library can be a plain dependency or submodule.
   - two players on one board, and passing the turn for another device's seat
 - Passing the turn for another device while a Dial hosts uses the native turn proposal
   and has not been checked live yet.
-- If the board reboots while it hosts, that game is lost (host resume is in progress).
+- **Host resume:** while the board hosts, it saves the room (about 2 KB) to flash when the
+  game changes (at most every 2 s, plus every 60 s) and saves its game clock every 5 s.
+  After a reboot or reflash it restores the room within about a second, with the same
+  code, room ID and revisions. Joined Dials and this board's other phones carry on
+  (verified with a Soul Dial and a quick-added player). The restore is quiet: no full-state
+  burst, because a Dial treated that mid-game burst as a game start and showed its "pick
+  a face" screen. The clock never runs backwards across a restore. A restored room that
+  no other device or player rejoins within 45 s ends itself; leaving or hosting a new
+  room clears it.
 - Up to four players per board. There is no Wi-Fi client mode, and the page is HTTP only.
 - After a reboot the board resumes its seat from a saved ticket. Leaving the room clears it.
 - A Soul Dial can own several seats ("quick add" players on the Dial). Those seats show

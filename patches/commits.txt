@@ -2,3 +2,5 @@
 - EspNowRadio: several sessions per radio (virtual devices), loopback
 - Host: a native Soul Dial's second claim adds a seat (quick add)
 - Pass the turn for any seat (override)
+- Host resume: HostImage save/restore; no joiner ticket for a host
+- restoreHost(img, now, snapshot): optional quiet restore
