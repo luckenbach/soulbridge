@@ -113,4 +113,6 @@ The firmware pushes JSON:
   "Busy: too many commands at once" when the board's queue is nearly full (space is kept
   for connect/disconnect events).
 - `{"t":"full","msg":...}`: sent to an 11th browser just before the board closes it.
+  A backstop: the soft AP accepts four stations, so a fifth browser is turned away at
+  association and never reaches this frame.
 - `{"t":"move","ch":N}`: the network is about to change channel (clients will drop).
