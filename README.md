@@ -49,7 +49,7 @@ The screenshots come from the desk mock (`tools/mock.py`) at phone size. All nam
 | **Seeed Studio XIAO ESP32S3 Plus** (ESP32-S3, 16 MB flash, 8 MB PSRAM) | Builds, not yet tested on hardware | Native USB CDC. Env `xiao_s3_plus`, board file in `boards/`. **Fit the U.FL antenna before powering it**; without it the range is poor. |
 
 Any ESP32 or ESP32-S3 with Arduino-ESP32 3.x should work with a matching board entry.
-Phones: any modern iOS or Android browser. The page is one self-contained file of about 7.5 KB gzipped.
+Phones: any modern iOS or Android browser. The page is one self-contained file of about 9.3 KB gzipped.
 
 ## Build and flash
 
@@ -187,8 +187,8 @@ away and the library can be a plain dependency or submodule.
   no other device or player rejoins within 45 s ends itself; leaving or hosting a new
   room clears it.
 - Up to four players per board. There is no Wi-Fi client mode, and the page is HTTP only.
-- Up to 10 browsers at once. Another one is told the board is full and closed, rather than
-  the oldest (often the main player's phone) being dropped. A browser that stops reading
+- Up to four browsers at once. The next one is turned away rather than the oldest (often the
+  main player's phone) being dropped. A browser that stops reading
   for 10 s is closed. A burst of commands beyond what the board can queue is answered
   "Busy", never dropped silently.
 - After a reboot the board resumes its seat from a saved ticket. Leaving the room clears it.
