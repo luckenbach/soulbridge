@@ -200,8 +200,6 @@ away and the library can be a plain dependency or submodule.
 - The optional counters (Treasure, Monarch, Day/Night and the rest) follow the Dial
   firmware's counter table and pass the library tests, but have not been checked
   against a Dial yet. Custom counters (type 19) are not supported.
-- Passing the turn for another device while a Dial hosts uses the native turn proposal
-  and has not been checked live yet.
 - **Host resume:** while the board hosts, it saves the room (about 2 KB) to flash when the
   game changes (once edits pause for 300 ms, at least every 2 s while they go on, plus every
   60 s) and saves its game clock every 5 s. Edits made after the last save are not lost:
@@ -236,11 +234,14 @@ away and the library can be a plain dependency or submodule.
 - Edits need the value synced first. Unsynced values show "…" and their buttons are disabled.
 - Scanning and moving channels drop the phone off the network briefly.
 - The XIAO ESP32S3 Plus build is compile-tested only.
-- **Verified with a Soul Dial on the XIAO ESP32-C5:** hosting a 4-seat room a Dial joined,
-  life edits both ways, passing the turn, and resuming the room after a reflash. The C5 is
-  dual-band, but the bridge only uses channels 1-11, which are 2.4 GHz; its Wi-Fi driver logs
-  one harmless "can not get wifi protocol under WiFi band mode WIFI_BAND_MODE_AUTO" line
-  during a scan.
+- **Verified with a Soul Dial on the XIAO ESP32-C5:**
+  - hosting a 4-seat room a Dial joined: life edits both ways, passing the turn, and
+    resuming the room after a reflash
+  - in a Dial-hosted room, "Pass for…" taking the turn from another device (the native
+    turn proposal)
+- The C5 is dual-band, but the bridge only uses channels 1-11, which are 2.4 GHz. Its Wi-Fi
+  driver logs one harmless "can not get wifi protocol under WiFi band mode
+  WIFI_BAND_MODE_AUTO" line during a scan.
 
 ## License
 
