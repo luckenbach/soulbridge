@@ -47,9 +47,11 @@ The screenshots come from the desk mock (`tools/mock.py`) at phone size. All nam
 | --- | --- | --- |
 | **Adafruit HUZZAH32 – ESP32 Feather** (original ESP32, 4 MB flash) | Tested with a Soul Dial | USB-serial (CP2104). PlatformIO env `huzzah32`. |
 | **Seeed Studio XIAO ESP32S3 Plus** (ESP32-S3, 16 MB flash, 8 MB PSRAM) | Builds, not yet tested on hardware | Native USB CDC. Env `xiao_s3_plus`, board file in `boards/`. **Fit the U.FL antenna before powering it**; without it the range is poor. |
+| **Seeed Studio XIAO ESP32-C5** (ESP32-C5 rev 1.2, single-core RISC-V, 8 MB flash, dual-band Wi-Fi 6) | Tested with a Soul Dial | Native USB (USB-Serial/JTAG). Env `esp32c5`, using the generic `esp32-c5-devkitc-1` board file. Flash it with **esptool 5.7 or newer** (see below). Fit the antenna before powering it. |
 
-Any ESP32 or ESP32-S3 with Arduino-ESP32 3.x should work with a matching board entry.
-Phones: any modern iOS or Android browser. The page is one self-contained file of about 9.3 KB gzipped.
+Any ESP32, ESP32-S3 or ESP32-C5 with Arduino-ESP32 3.x should work with a matching board entry. On a
+single-core chip, build with `-DCONFIG_ASYNC_TCP_RUNNING_CORE=0` as the `esp32c5` env does.
+Phones: any modern iOS or Android browser. The page is one self-contained file of about 9.4 KB gzipped.
 
 ## Build and flash
 
@@ -61,9 +63,30 @@ git clone <this repo> soulbridge && cd soulbridge
 scripts/fetch_library.sh                 # The Gathering 0.1.0 + patches -> lib/the-gathering
 
 export SOULBRIDGE_AP_PASS='choose-a-wifi-password'   # 8-63 printable chars, no quotes/backslashes
-pio run -e huzzah32 -t upload            # or: -e xiao_s3_plus
+pio run -e huzzah32 -t upload            # or: -e xiao_s3_plus, -e esp32c5
 pio device monitor                       # serial console, 115200
 ```
+
+### Flashing the ESP32-C5
+
+The esptool bundled with the pinned platform (5.1.0) detects the XIAO ESP32-C5 (chip
+revision 1.2) but then fails with `Write timeout`. esptool 5.7.0 works. Build with
+PlatformIO, then flash with a newer esptool:
+
+```sh
+pio run -e esp32c5
+python3 -m venv .esptool && .esptool/bin/pip install -U esptool
+B=.pio/build/esp32c5
+.esptool/bin/esptool --chip esp32c5 --port /dev/ttyACM0 --before usb-reset --after hard-reset \
+  -b 921600 write-flash -z --flash-mode keep --flash-size 8MB \
+  0x2000 $B/bootloader.bin 0x8000 $B/partitions.bin \
+  0xe000 ~/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin \
+  0x10000 $B/firmware.bin
+```
+
+After the first flash, only `0x10000 $B/firmware.bin` needs writing. If the board keeps
+booting into download mode (`boot:0x28` on the console), unplug it and plug it back in
+without holding BOOT.
 
 ### Wi-Fi password
 
@@ -92,7 +115,9 @@ Anyone who has the password can join, view the game and take over the player.
      mini-browser is closed whenever the phone sleeps.
    - The page reconnects by itself after the phone sleeps, shows "Reconnecting…" while
      it does, and keeps the player role: the browser remembers a token, so a woken phone
-     is the player again and does not become a viewer.
+     is the player again and does not become a viewer. A connection attempt that hangs
+     (for example while the board restarts) is replaced after 5 s, and the role reads
+     "Connecting…" rather than "View only" until the page is connected again.
 3. Set your name (and an optional deck), then join a room or host one. Claim a
    seat. The host presses **Start game**.
 4. Tap any player to open their counters sheet.
@@ -110,8 +135,13 @@ plus word commands:
 ```
 name NAME | deck TEXT | host CODE SEATS [LIFE] | join CODE | claim SEAT | start | pass | leave
 life SEAT DELTA | ctr SEAT TYPE DELTA [REF] | partner SEAT 0|1 | turns 0|1 | couple 0|1
-scan | tune CH | rooms | status | json
+scan | tune CH | rooms | status | cpu | json
 ```
+
+`cpu` prints each FreeRTOS task's share of CPU time since the previous `cpu` (the first
+call covers the time since boot), with its free stack in bytes. The IDLE share is spare
+CPU, so busy = 100% - IDLE. Run it once, use the board for a while, then run it again.
+On the ESP32-C5, hosting a 4-seat room with a Dial joined measured about 7% busy.
 
 `ctr` types: 0 poison, 1 energy, 2 experience, 10 commander damage (REF = source
 seat, or source+6 for the partner commander), 11-16 W/U/B/R/G/C mana, 20 Storm.
@@ -206,6 +236,11 @@ away and the library can be a plain dependency or submodule.
 - Edits need the value synced first. Unsynced values show "…" and their buttons are disabled.
 - Scanning and moving channels drop the phone off the network briefly.
 - The XIAO ESP32S3 Plus build is compile-tested only.
+- **Verified with a Soul Dial on the XIAO ESP32-C5:** hosting a 4-seat room a Dial joined,
+  life edits both ways, passing the turn, and resuming the room after a reflash. The C5 is
+  dual-band, but the bridge only uses channels 1-11, which are 2.4 GHz; its Wi-Fi driver logs
+  one harmless "can not get wifi protocol under WiFi band mode WIFI_BAND_MODE_AUTO" line
+  during a scan.
 
 ## License
 
