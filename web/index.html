@@ -141,7 +141,7 @@ const $=id=>document.getElementById(id);
 const MANA=[['W','White','--mW'],['U','Blue','--mU'],['B','Black','--mB'],['R','Red','--mR'],['G','Green','--mG'],['C','Colorless','--mC']];
 let ws,S=null,ctl=false,slot=-1,sheetSeat=null,dirty={},retry=500,tt,clk=null;
 function toast(m){const t=$('toast');t.textContent=m;t.classList.add('show');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('show'),2600)}
-function send(c){if(!ws||ws.readyState!==1){toast('Not connected');wake();return}if(!ctl){toast('View only');return}ws.send(c)}
+function send(c){if(!ws||ws.readyState!==1||Date.now()-lastMsg>12000){toast('Reconnecting… try again in a moment');connect();return}if(!ctl){toast('View only');return}ws.send(c)}
 // Player token: a phone that slept reclaims the player role on reconnect.
 function token(){let t='';try{t=localStorage.getItem('sbToken')||''}catch(_){}
   if(!/^[A-Za-z0-9]{8,23}$/.test(t)){t=Array.from(crypto.getRandomValues(new Uint8Array(9)),b=>'abcdefghijkmnpqrstuvwxyzACDEFGHJKLMNPQRSTUVWXYZ23456789'[b%55]).join('');try{localStorage.setItem('sbToken',t)}catch(_){}}
@@ -167,7 +167,7 @@ function wake(){retry=500;if(!ws||ws.readyState!==1||Date.now()-lastMsg>4000)con
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')wake()});
 window.addEventListener('pageshow',wake);window.addEventListener('online',wake);window.addEventListener('focus',wake);
 // A socket can also hang while connecting (board rebooted, Wi-Fi rejoining) and never close; replace it.
-setInterval(()=>{if(ws&&((ws.readyState===1&&Date.now()-lastMsg>15000)||(ws.readyState===0&&Date.now()-opened>5000)))connect()},3000);
+setInterval(()=>{if(ws&&((ws.readyState===1&&Date.now()-lastMsg>12000)||(ws.readyState===0&&Date.now()-opened>5000)))connect()},3000);
 function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 const FREE='00000000';
 // Unclaimed seats are still players (Soul Dial tracks them without a device) and are named like the Dial does.

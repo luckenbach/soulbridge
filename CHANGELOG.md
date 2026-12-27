@@ -19,6 +19,10 @@ First public release, with prebuilt images for three boards.
 - After the board restarted, a phone could stay stuck on "View only" with a blank channel until
   you tapped something. A WebSocket stuck connecting is now replaced after 5 s, and the page shows
   "Connecting…" while it has no connection.
+- Opening the page twice in the same browser (for example two tabs) demoted
+  one copy to "View only" with a Take over prompt. All copies in one browser now share its seat.
+- A dead connection (board restarted, phone off the Wi-Fi) is noticed after 12 s instead of 15 s,
+  and a tap on it reconnects instead of being lost.
 
 ### Changed
 - README rewritten for new users; technical detail moved to `docs/DEVELOPMENT.md` and
