@@ -22,9 +22,10 @@
   a face" screen. The clock never runs backwards across a restore. A restored room that
   no other device or player rejoins within 45 s ends itself; leaving or hosting a new
   room clears it.
-- Up to four players per board. There is no Wi-Fi client mode, and the page is HTTP only.
+- Up to four players per board, all in the same room (one radio). Only Player 1 hosts, and host
+  resume covers Player 1's room. There is no Wi-Fi client mode, and the page is HTTP only.
 - Up to four browsers at once. The next one is turned away rather than the oldest (often the
-  main player's phone) being dropped. A browser that stops reading
+  phone of a player in the game) being dropped. A browser that stops reading
   for 10 s is closed. A burst of commands beyond what the board can queue is answered
   "Busy", never dropped silently.
 - After a reboot the board resumes its seat from a saved ticket. Leaving the room clears it.

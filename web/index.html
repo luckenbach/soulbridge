@@ -93,16 +93,16 @@ body.sheet-open #sheetBack{display:block}body.sheet-open #sheet{transform:none}
 <header><span id="dot" class="dot"></span><h1>SoulBridge</h1><span id="ch" class="pill">ch –</span><span id="role" class="pill">…</span></header>
 <div id="link" class="hidden">Reconnecting…</div>
 <div id="banner"></div>
-<section id="viewer" class="hidden"><div>You are watching.</div>
+<section id="viewer" class="hidden"><div>All four player slots on this board are taken, so you are watching.</div>
 <div class="row" style="margin-top:10px"><button class="pri" id="joinp">Join as a player</button><button class="fit" id="take">Take over</button></div>
-<div class="hint">"Join as a player" gives this phone its own seat in the room. "Take over" makes it the board's main player.</div></section>
+<div class="hint">"Take over" moves Player 1 on this board to this phone.</div></section>
 
 <div id="idle">
 <section><div class="row" style="margin-bottom:10px"><h2 style="margin:0">Rooms nearby</h2><button class="fit act" id="refresh">Refresh</button></div>
 <div id="rooms" class="rooms"></div>
 <button class="act" id="scan" style="width:100%;margin-top:10px">Scan all channels</button>
 <div class="hint">Soul Dial rooms are on channel 1. Scanning or joining another channel briefly drops this Wi-Fi.</div></section>
-<section class="act"><h2>Host a room</h2>
+<section class="act" id="hostSec"><h2>Host a room</h2>
 <div class="row"><input id="code" maxlength="4" autocomplete="off" autocapitalize="characters" placeholder="CODE" style="font-family:ui-monospace,Menlo,monospace;letter-spacing:.1em">
 <select id="seatsN" class="fit" style="width:auto"><option value="2">2 seats</option><option value="3">3 seats</option><option value="4" selected>4 seats</option></select>
 <select id="lifeN" class="fit" style="width:auto"><option>20</option><option>30</option><option selected>40</option></select></div>
@@ -181,11 +181,11 @@ function render(){
   if(!S)return;
   document.body.classList.toggle('ro',!ctl);
   $('viewer').classList.toggle('hidden',ctl);
-  $('role').textContent=!ws||ws.readyState!==1?'Connecting…':ctl?(slot>0?'Player '+(slot+1)+' on this board':'Player'):'View only';
+  $('role').textContent=!ws||ws.readyState!==1?'Connecting…':ctl?'Player '+(slot+1)+' on this board':'View only';
   $('joinp').classList.toggle('hidden',!S.extra);$('role').classList.toggle('ctl',ctl);
   $('ch').textContent='ch '+S.ch+(S.scan?' · scanning':'');
   setVal('name',S.name);setVal('deck',S.deck||'');
-  $('couple').checked=!!S.couple;$('coupleRow').classList.toggle('hidden',slot>0);
+  $('couple').checked=!!S.couple;$('coupleRow').classList.toggle('hidden',slot>0);$('hostSec').classList.toggle('hidden',slot>0);
   const inRoom=S.mode==='joining'||S.mode==='joined';
   $('idle').classList.toggle('hidden',inRoom||S.mode==='lost');
   $('room').classList.toggle('hidden',!inRoom);
@@ -320,7 +320,7 @@ $('scan').onclick=()=>{if(confirm('Scan channels 1-11? Wi-Fi drops for about 12 
 function rndCode(){return Math.floor(Math.random()*65535+1).toString(16).toUpperCase().padStart(4,'0')}
 $('code').value=rndCode();
 $('host').onclick=()=>{const c=$('code').value.trim().toUpperCase();if(!/^[0-9A-F]{4}$/.test(c)||c==='0000'){toast('Code: 4 hex digits (0-9, A-F)');return}send('host '+c+' '+$('seatsN').value+' '+$('lifeN').value)};
-$('leave').onclick=()=>{if(confirm(slot>0?'Leave your seat?':'Leave this room? Other players on this board leave too.'))send('leave')};
+$('leave').onclick=()=>{if(confirm(slot>0||!S.coord?'Leave your seat?':'End this room? Other players on this board leave too.'))send('leave')};
 $('back').onclick=()=>send('leave');
 $('pass').onclick=()=>{if($('pass').dataset.override){if(confirm('Pass the turn for '+seatName(S.active)+'? This overrides their device.'))send('passfor')}else send('pass')};
 $('start').onclick=()=>send('start');

@@ -2,6 +2,15 @@
 
 All notable changes to SoulBridge. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+- **Every phone is its own player.** Each browser that opens the page gets the next free player
+  slot (up to four), with no "Join as a player" or "Take over" step. Any of them can join a room,
+  not only Player 1; once one is in a room the others join that same room. Leaving a room no
+  longer takes the other phones out of it unless Player 1 was hosting it. A slot goes to a new
+  browser only while its phone is away and not in a room.
+
 ## [0.1.0] - 2026-12-27
 
 First public release, with prebuilt images for three boards.
