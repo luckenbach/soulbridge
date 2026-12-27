@@ -1,0 +1,33 @@
+# Changelog
+
+All notable changes to SoulBridge. Versions follow [Semantic Versioning](https://semver.org/).
+
+## [0.1.0] - 2026-12-27
+
+First public release, with prebuilt images for three boards.
+
+### Added
+- **Prebuilt release images** for the HUZZAH32 Feather, XIAO ESP32-C5 and XIAO ESP32S3 Plus, each a
+  single file flashed at `0x0` (`pio run -e <env> -t merged` builds them).
+- **Default Wi-Fi password `paythe1!`** when `SOULBRIDGE_AP_PASS` is not set, so release images
+  work out of the box. Set the variable to build with your own.
+- **Seeed XIAO ESP32-C5 support** (`esp32c5` env), tested with a Soul Dial: hosting, life edits
+  both ways, passing the turn, "Pass for…" in a Dial-hosted room, and resuming after a reflash.
+- **`cpu` serial command**: each FreeRTOS task's share of CPU time and its free stack.
+
+### Fixed
+- After the board restarted, a phone could stay stuck on "View only" with a blank channel until
+  you tapped something. A WebSocket stuck connecting is now replaced after 5 s, and the page shows
+  "Connecting…" while it has no connection.
+
+### Changed
+- README rewritten for new users; technical detail moved to `docs/DEVELOPMENT.md` and
+  `docs/LIMITATIONS.md`, plus `CONTRIBUTING.md`, this changelog and a demo clip.
+
+## [0.1.0-alpha.1] - 2026-12-26
+
+First tagged build: host and join Soul Dial rooms (firmware 674f32b9) from a phone, several players
+per board, any-seat edits, "Pass for…", the full counter sheet, and host resume after a reboot.
+
+[0.1.0]: https://github.com/luckenbach/soulbridge/releases/tag/v0.1.0
+[0.1.0-alpha.1]: https://github.com/luckenbach/soulbridge/releases/tag/v0.1.0-alpha.1
