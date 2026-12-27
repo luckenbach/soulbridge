@@ -63,7 +63,13 @@ uint32_t slotClient[MaxSlots] = {};  // ws id acting as each slot's player; 0 = 
 #define controller slotClient[0]
 struct ClientInfo { uint32_t id; char token[24]; uint32_t fullSince; } clientInfo[MaxClients] = {};
 ClientInfo* infoOf(uint32_t id) { for (auto& c : clientInfo) if (c.id == id) return &c; return nullptr; }
-int slotOfClient(uint32_t id) { for (unsigned k = 0; k < MaxSlots; ++k) if (slotClient[k] == id) return int(k); return -1; }
+char* tokenOf(unsigned k);
+// A browser's other tabs (same token) share its seat, so opening the page twice never demotes one to a viewer.
+int slotOfClient(uint32_t id) {
+  for (unsigned k = 0; k < MaxSlots; ++k) if (slotClient[k] == id) return int(k);
+  if (const ClientInfo* c = infoOf(id)) if (c->token[0]) for (unsigned k = 0; k < MaxSlots; ++k) if (!strcmp(c->token, tokenOf(k))) return int(k);
+  return -1;
+}
 // The player's browser keeps a random token (localStorage) and sends it in
 // "hello TOKEN": a phone that slept and reconnects reclaims the player role
 // even before its old socket times out. Kept in NVS across reboots.

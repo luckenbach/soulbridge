@@ -16,3 +16,8 @@ raw packet captures are included.
 Third-party dependencies, each under its own license: Espressif Arduino-ESP32
 and ESP-IDF (Apache-2.0), ESP32Async AsyncTCP and ESPAsyncWebServer (LGPL-3.0),
 PlatformIO pioarduino platform (Apache-2.0).
+
+Release images are built from this repository at the tagged commit, with the
+pinned platform in platformio.ini. The complete source needed to rebuild or
+relink them, including with modified versions of the LGPL-3.0 libraries above,
+is in this repository and the fetched libraries.
