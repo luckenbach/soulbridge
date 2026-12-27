@@ -141,18 +141,18 @@ const $=id=>document.getElementById(id);
 const MANA=[['W','White','--mW'],['U','Blue','--mU'],['B','Black','--mB'],['R','Red','--mR'],['G','Green','--mG'],['C','Colorless','--mC']];
 let ws,S=null,ctl=false,slot=-1,sheetSeat=null,dirty={},retry=500,tt,clk=null;
 function toast(m){const t=$('toast');t.textContent=m;t.classList.add('show');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('show'),2600)}
-function send(c){if(!ws||ws.readyState!==1){toast('Not connected');return}if(!ctl){toast('View only');return}ws.send(c)}
+function send(c){if(!ws||ws.readyState!==1){toast('Not connected');wake();return}if(!ctl){toast('View only');return}ws.send(c)}
 // Player token: a phone that slept reclaims the player role on reconnect.
 function token(){let t='';try{t=localStorage.getItem('sbToken')||''}catch(_){}
   if(!/^[A-Za-z0-9]{8,23}$/.test(t)){t=Array.from(crypto.getRandomValues(new Uint8Array(9)),b=>'abcdefghijkmnpqrstuvwxyzACDEFGHJKLMNPQRSTUVWXYZ23456789'[b%55]).join('');try{localStorage.setItem('sbToken',t)}catch(_){}}
   return t}
 const TOKEN=token();
-let lastMsg=0,timer=null;
-function setLink(up){$('dot').classList.toggle('on',up);$('link').classList.toggle('hidden',up)}
+let lastMsg=0,timer=null,opened=0;
+function setLink(up){$('dot').classList.toggle('on',up);$('link').classList.toggle('hidden',up);if(!up){$('role').textContent='Connecting…';$('role').classList.remove('ctl')}}
 function connect(){
   clearTimeout(timer);timer=null;
   if(ws){ws.onclose=ws.onmessage=null;try{ws.close()}catch(_){}}
-  const sock=new WebSocket('ws://'+location.host+'/ws');ws=sock;setLink(false);
+  const sock=new WebSocket('ws://'+location.host+'/ws');ws=sock;opened=Date.now();setLink(false);
   sock.onopen=()=>{lastMsg=Date.now();setLink(true);retry=500;$('banner').style.display='none';sock.send('hello '+TOKEN)};
   sock.onclose=()=>{if(ws!==sock)return;setLink(false);timer=setTimeout(connect,retry);retry=Math.min(retry*2,5000)};
   sock.onmessage=e=>{lastMsg=Date.now();let m;try{m=JSON.parse(e.data)}catch(_){return}
@@ -166,7 +166,8 @@ function connect(){
 function wake(){retry=500;if(!ws||ws.readyState!==1||Date.now()-lastMsg>4000)connect()}
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')wake()});
 window.addEventListener('pageshow',wake);window.addEventListener('online',wake);window.addEventListener('focus',wake);
-setInterval(()=>{if(ws&&ws.readyState===1&&Date.now()-lastMsg>15000)connect()},3000);
+// A socket can also hang while connecting (board rebooted, Wi-Fi rejoining) and never close; replace it.
+setInterval(()=>{if(ws&&((ws.readyState===1&&Date.now()-lastMsg>15000)||(ws.readyState===0&&Date.now()-opened>5000)))connect()},3000);
 function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 const FREE='00000000';
 // Unclaimed seats are still players (Soul Dial tracks them without a device) and are named like the Dial does.
@@ -180,7 +181,7 @@ function render(){
   if(!S)return;
   document.body.classList.toggle('ro',!ctl);
   $('viewer').classList.toggle('hidden',ctl);
-  $('role').textContent=ctl?(slot>0?'Player '+(slot+1)+' on this board':'Player'):'View only';
+  $('role').textContent=!ws||ws.readyState!==1?'Connecting…':ctl?(slot>0?'Player '+(slot+1)+' on this board':'Player'):'View only';
   $('joinp').classList.toggle('hidden',!S.extra);$('role').classList.toggle('ctl',ctl);
   $('ch').textContent='ch '+S.ch+(S.scan?' · scanning':'');
   setVal('name',S.name);setVal('deck',S.deck||'');
