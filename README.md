@@ -101,9 +101,11 @@ Each release also lists SHA-256 checksums for its images.
    presses **Start game**.
 4. Tap any player to open their counter sheet.
 
-The first browser to connect is the board's main player. Up to three more can tap **Join as a
-player** to get their own seat; anyone else watches, and can **Take over** as main player. A phone
-keeps its seat across sleep and reload. While the page is reconnecting it shows "Connecting…".
+Every phone that opens the page is its own player ("Player 1 on this board", "Player 2 …"), up
+to four per board. Any of them can join a room; the board has one radio, so once one phone is in a
+room the others join that same room. Player 1 is the one who can host. A fifth browser watches,
+and can **Take over** Player 1. A phone keeps its slot across sleep and reload. While the page is
+reconnecting it shows "Connecting…".
 
 **Scan all channels** turns the network off for about 12 s while the board listens on channels
 1-11 for rooms. Joining a room on another channel moves the network there; your phone drops off
@@ -112,7 +114,7 @@ briefly and normally rejoins on its own.
 ## Wi-Fi password and security
 
 Release images use the default WPA2 password **`paythe1!`**. Anyone who knows it and is in range
-can join the network, watch the game, and take over the main player, so treat it as a
+can join the network, play from a free player slot, or take over Player 1, so treat it as a
 convenience, not as security. There is no admin interface, no internet uplink, and the page is
 plain HTTP on the board's own network.
 
