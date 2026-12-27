@@ -2,7 +2,7 @@
 
 All notable changes to SoulBridge. Versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.1.1] - 2026-12-27
 
 ### Changed
 - **Every phone is its own player.** Each browser that opens the page gets the next free player
@@ -42,5 +42,6 @@ First public release, with prebuilt images for three boards.
 First tagged build: host and join Soul Dial rooms (firmware 674f32b9) from a phone, several players
 per board, any-seat edits, "Pass for…", the full counter sheet, and host resume after a reboot.
 
+[0.1.1]: https://github.com/luckenbach/soulbridge/releases/tag/v0.1.1
 [0.1.0]: https://github.com/luckenbach/soulbridge/releases/tag/v0.1.0
 [0.1.0-alpha.1]: https://github.com/luckenbach/soulbridge/releases/tag/v0.1.0-alpha.1

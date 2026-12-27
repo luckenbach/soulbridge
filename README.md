@@ -78,7 +78,7 @@ Phones: any modern iOS or Android browser. Tested with Soul Dial firmware 674f32
 2. **Flash it** at offset `0x0`:
    ```sh
    pip install -U esptool      # 5.7 or newer; the ESP32-C5 needs it
-   esptool write-flash 0x0 soulbridge-v0.1.0-huzzah32.bin
+   esptool write-flash 0x0 soulbridge-v0.1.1-huzzah32.bin
    ```
    esptool finds the port and chip by itself. If it can't connect, hold **BOOT** while you plug
    the board in, then let go. Unplug and replug it afterwards without holding BOOT.
