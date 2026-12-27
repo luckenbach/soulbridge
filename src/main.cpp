@@ -365,10 +365,34 @@ void printStatus() {
     for (unsigned i = 0; i < s.seats; ++i)
       Serial.printf("  seat %u owner=%08lX life=%d ready=%d poison=%d\n", i, (unsigned long)s.owner[i], s.life[i], s.lifeReady[i], s.poison[i].value);
 }
+// CPU share per FreeRTOS task since the previous "cpu" (first call: since boot). IDLE tasks = spare CPU.
+void printCpu() {
+  static constexpr unsigned MaxTasks = 32;
+  static TaskStatus_t now[MaxTasks];
+  static struct { UBaseType_t id; configRUN_TIME_COUNTER_TYPE rt; } prev[MaxTasks];
+  static unsigned prevCount = 0;
+  const unsigned n = uxTaskGetSystemState(now, MaxTasks, nullptr);
+  configRUN_TIME_COUNTER_TYPE delta[MaxTasks], total = 0;
+  for (unsigned i = 0; i < n; ++i) {
+    configRUN_TIME_COUNTER_TYPE before = 0;
+    for (unsigned j = 0; j < prevCount; ++j) if (prev[j].id == now[i].xTaskNumber) { before = prev[j].rt; break; }
+    delta[i] = now[i].ulRunTimeCounter - before; total += delta[i];
+  }
+  configRUN_TIME_COUNTER_TYPE idle = 0;
+  for (unsigned i = 0; i < n; ++i) {
+    if (!strncmp(now[i].pcTaskName, "IDLE", 4)) idle += delta[i];
+    if (total && delta[i] * 1000 / total >= 1)
+      Serial.printf("  %-16s %5.1f%%  stack-free=%lu\n", now[i].pcTaskName, 100.0 * delta[i] / total, (unsigned long)now[i].usStackHighWaterMark);
+  }
+  Serial.printf("cpu: busy %.1f%% (idle %.1f%%) over %.1f s, %u tasks\n", total ? 100.0 - 100.0 * idle / total : 0.0,
+                total ? 100.0 * idle / total : 0.0, total / 1e6 / portNUM_PROCESSORS, n);
+  for (unsigned i = 0; i < n; ++i) prev[i] = {now[i].xTaskNumber, now[i].ulRunTimeCounter};
+  prevCount = n;
+}
 void help() {
   Serial.println("SerialCounter: l=list rooms; h HEXCODE SEATS=create; j INDEX=join; J INDEX CH=join forcing channel; c SEAT=claim; s=start; "
                  "+/-=own life; L SEAT DELTA=edit any seat life; p=pass; q=leave; t=turn tracking; e/x/m/o=energy/exp/white mana/poison up; k=partner");
-  Serial.println("Bridge: name NAME; host CODE SEATS [LIFE]; join IDX [CODE]; claim S; life SEAT DELTA; start; pass; leave; scan; tune CH; status; json; rooms");
+  Serial.println("Bridge: name NAME; host CODE SEATS [LIFE]; join IDX [CODE]; claim S; life SEAT DELTA; start; pass; leave; scan; tune CH; status; cpu; json; rooms");
   Serial.println("Counters: ctr SEAT TYPE DELTA [REF] (TYPE 0 poison,1 energy,2 exp,10 commander REF=src or src+6,11-16 WUBRGC mana,20 storm); partner SEAT 0|1; turns 0|1; deck TEXT; couple 0|1");
 }
 
@@ -475,6 +499,7 @@ Result execute(const char* line) {
     serialSlot = a; return res(true, "Serial now acts as slot %u.", a);
   }
   if (is("status")) { printStatus(); return res(true, "ok"); }
+  if (is("cpu")) { printCpu(); return res(true, "ok"); }
   if (is("l") || is("rooms")) { printRooms(); forcePush = true; return res(true, "Rooms refreshed."); }
   if (is("scan")) {
     if (game->active()) return res(false, "Leave the room before scanning.");
