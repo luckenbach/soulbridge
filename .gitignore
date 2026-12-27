@@ -3,3 +3,4 @@
 *.bin
 # The Gathering checkout (fetched + patched by scripts/fetch_library.sh)
 lib/the-gathering
+.esptool/
