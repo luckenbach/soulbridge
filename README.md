@@ -107,6 +107,14 @@ room the others join that same room. Player 1 is the one who can host. A fifth b
 and can **Take over** Player 1. A phone keeps its slot across sleep and reload. While the page is
 reconnecting it shows "Connecting…".
 
+**Board Wi-Fi** (Player 1, outside a room) changes the network's name and password. Saving
+restarts the network, so every phone drops off and has to join the new one. The settings survive
+reboots and reflashing; **Defaults** goes back to `SoulBridge` / `paythe1!`.
+
+If another network with the board's name is nearby when it starts (say, a second SoulBridge), the
+board adds the end of its address to its own name, for example `SoulBridge-3F2A`, so phones can't
+mix the two up. The page shows which name the board is using.
+
 **Scan all channels** turns the network off for about 12 s while the board listens on channels
 1-11 for rooms. Joining a room on another channel moves the network there; your phone drops off
 briefly and normally rejoins on its own.
@@ -118,8 +126,11 @@ can join the network, play from a free player slot, or take over Player 1, so tr
 convenience, not as security. There is no admin interface, no internet uplink, and the page is
 plain HTTP on the board's own network.
 
-To use your own password, build from source with `SOULBRIDGE_AP_PASS` set (8-63 printable
-characters, no quotes or backslashes). It is compiled into the image and never committed.
+To use your own password, set it under **Board Wi-Fi** on the page, or build from source with
+`SOULBRIDGE_AP_PASS` set (8-63 printable characters, no quotes or backslashes; it is compiled into
+the image and never committed). Anyone who can be Player 1 can change the name and password, and
+lock the others out. If you lose the password, send `wifi reset` on the serial console (see
+[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#serial-console)), or erase the flash and reflash.
 
 ## Building from source
 

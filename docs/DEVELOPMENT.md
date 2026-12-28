@@ -30,8 +30,13 @@ plus word commands:
 ```
 name NAME | deck TEXT | host CODE SEATS [LIFE] | join CODE | claim SEAT | start | pass | leave
 life SEAT DELTA | ctr SEAT TYPE DELTA [REF] | partner SEAT 0|1 | turns 0|1 | couple 0|1
-scan | tune CH | rooms | status | cpu | json
+scan | tune CH | rooms | status | cpu | json | wifi NAME<TAB>PASSWORD | wifi reset
 ```
+
+`wifi` sets the board's network name and password (a TAB separates them; leave the
+password empty to keep it) and restarts the network; `wifi reset` goes back to the
+defaults. It is refused while a player is in a room. This is the way back in if you
+forget a password you set from the page.
 
 `cpu` prints each FreeRTOS task's share of CPU time since the previous `cpu` (the first
 call covers the time since boot), with its free stack in bytes. The IDLE share is spare

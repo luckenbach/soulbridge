@@ -10,6 +10,7 @@
 #include <DNSServer.h>
 #include <ESPmDNS.h>
 #include <esp_netif.h>
+#include <esp_mac.h>
 #include <dhcpserver/dhcpserver.h>
 #include <Preferences.h>
 #include <AsyncTCP.h>
@@ -19,7 +20,13 @@
 #include "web_index.h"   // generated: gzipped web/index.html
 using namespace OpenLifeCounter;
 
-static const char* const AP_SSID = "SoulBridge";
+static const char* const DEFAULT_SSID = "SoulBridge";
+// The board's Wi-Fi network. Player 1 can set its name and password (kept in
+// NVS); the defaults are "SoulBridge" and the build's SOULBRIDGE_AP_PASS.
+// apSsid is the name actually broadcast: ssidBase, or ssidBase-XXXX (the end of
+// this board's MAC) when another network by that name was heard (pickSsid).
+char ssidBase[33] = "SoulBridge", apPass[64] = SOULBRIDGE_AP_PASS, apSsid[33] = "SoulBridge";
+bool ssidRenamed = false;
 static const IPAddress AP_IP(192, 168, 4, 1);
 static const char* const HOST_NAME = "soulbridge";  // http://soulbridge.local/ (mDNS) and http://soulbridge/ (DNS)
 
@@ -50,7 +57,7 @@ char* deckOf(unsigned k) { return k ? slotDeck[k] : deckName; }
 bool coupleCommander = true;  // commander damage also lowers life (Soul Dial default)
 
 // ---------------------------------------------------------------- web inbox
-struct Inbox { uint32_t client; uint8_t kind; char text[96]; };  // kind 0 connect, 1 disconnect, 2 text
+struct Inbox { uint32_t client; uint8_t kind; char text[128]; };  // kind 0 connect, 1 disconnect, 2 text
 QueueHandle_t inbox;
 // Commands are refused with "busy" once only InboxReserve slots are left, so
 // connect/disconnect events always fit (a lost disconnect could leave a dead
@@ -101,7 +108,7 @@ int roomSlot(int skip = -1) {
 // --------------------------------------------------------- deferred actions
 // Channel moves drop AP stations, so the UI gets a notice first and the move
 // runs a moment later from loop().
-enum Action : uint8_t { None, DoJoin, DoHost, DoScan, DoTune };
+enum Action : uint8_t { None, DoJoin, DoHost, DoScan, DoTune, DoWifi };
 struct Pending { Action action = None; uint32_t at = 0; unsigned a = 0, b = 0, c = 0, slot = 0; } pending;
 bool scanning = false; uint32_t scanStepAt = 0; uint8_t scanCh = 0, homeChannel = 1;
 bool forcePush = true;
@@ -168,9 +175,59 @@ void dhcpNoGateway() {
 }
 bool startAp(uint8_t ch) {
   WiFi.softAPConfig(AP_IP, AP_IP, IPAddress(255, 255, 255, 0));
-  const bool ok = WiFi.softAP(AP_SSID, SOULBRIDGE_AP_PASS, ch, 0, 4);
+  const bool ok = WiFi.softAP(apSsid, apPass, ch, 0, 4);
   if (ok) dhcpNoGateway();
   return ok;
+}
+
+// ------------------------------------------------------- network name check
+// Two boards broadcasting one name look like one network to a phone: it joins
+// either board and can roam to the other mid-game. So a board renames itself
+// to NAME-XXXX when it hears another network called NAME.
+bool sameMac(const uint8_t* a, const uint8_t* b) { return !memcmp(a, b, 6); }
+// The soft AP's MAC from eFuse: valid before the AP is up (the boot scan runs in STA mode).
+void apMac(uint8_t* mac) { esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP); }
+// Index in the finished scan of a network named `name` that is not this board, else -1.
+int otherNetwork(const char* name, int found) {
+  uint8_t own[6]; apMac(own);
+  for (int i = 0; i < found; ++i) if (WiFi.SSID(i) == name && !sameMac(WiFi.BSSID(i), own)) return i;
+  return -1;
+}
+void renameSsid() {
+  uint8_t mac[6]; apMac(mac);
+  snprintf(apSsid, sizeof apSsid, "%.27s-%02X%02X", ssidBase, mac[4], mac[5]); ssidRenamed = true;
+}
+// Choose apSsid by scanning for ssidBase (blocking, ~2 s; the soft AP may be up).
+// jitter: boards powered on together don't scan in lockstep.
+void pickSsid(bool jitter) {
+  if (jitter) delay(esp_random() % 2000);
+  snprintf(apSsid, sizeof apSsid, "%s", ssidBase); ssidRenamed = false;
+  const int found = WiFi.scanNetworks(false, true, false, 120, 0, ssidBase);
+  if (found > 0 && otherNetwork(ssidBase, found) >= 0) renameSsid();
+  WiFi.scanDelete();
+  logf("wifi: %s%s", apSsid, ssidRenamed ? " (another network had the name)" : "");
+}
+// Boards powered on together can still miss each other at boot. One more scan a
+// few seconds after the network is up settles it: of two boards with one name,
+// the one with the higher MAC renames. Skipped once a phone or a room is
+// involved, since renaming drops every phone.
+uint32_t recheckAt = 0; bool rechecking = false;
+void recheckSsid(uint32_t now) {
+  if (!recheckAt || int32_t(now - recheckAt) < 0) return;
+  const bool quiet = !ssidRenamed && !ws.count() && !WiFi.softAPgetStationNum() && roomSlot() < 0;
+  if (!rechecking) {
+    if (!quiet || WiFi.scanNetworks(true, true, false, 120, 0, ssidBase) == WIFI_SCAN_FAILED) { recheckAt = 0; return; }
+    rechecking = true; return;
+  }
+  const int found = WiFi.scanComplete(); if (found == WIFI_SCAN_RUNNING) return;
+  rechecking = false; recheckAt = 0;
+  const int i = found > 0 ? otherNetwork(ssidBase, found) : -1;
+  uint8_t own[6]; apMac(own);
+  if (i >= 0 && quiet && memcmp(WiFi.BSSID(i), own, 6) < 0) {
+    renameSsid(); startAp(radio.channel());
+    logf("wifi: %s (a board with a lower MAC has the name)", apSsid);
+  }
+  WiFi.scanDelete();
 }
 uint8_t radioChannel() { uint8_t p = 0; wifi_second_chan_t s; esp_wifi_get_channel(&p, &s); return p; }
 // Put the soft AP and the ESP-NOW radio on channel ch (stations are dropped).
@@ -189,9 +246,10 @@ bool applyChannel(uint8_t ch) {
 // Schedule an action, announcing a channel move first when one is needed.
 void schedule(Action a, uint8_t targetCh, unsigned x = 0, unsigned y = 0, unsigned z = 0, const char* why = "") {
   const bool moving = targetCh && targetCh != radio.channel();
-  if (moving || a == DoScan) broadcastMove(a == DoScan ? 0 : targetCh, why);
+  const bool drops = moving || a == DoScan || a == DoWifi;
+  if (drops) broadcastMove(moving ? targetCh : 0, why);
   pending.action = a; pending.a = x; pending.b = y; pending.c = z; pending.slot = curSlot;
-  pending.at = vnow() + ((moving || a == DoScan) ? 600 : 0);
+  pending.at = vnow() + (drops ? 600 : 0);
 }
 
 // ------------------------------------------------------------- resume ticket
@@ -405,7 +463,7 @@ void printCpu() {
 void help() {
   Serial.println("SerialCounter: l=list rooms; h HEXCODE SEATS=create; j INDEX=join; J INDEX CH=join forcing channel; c SEAT=claim; s=start; "
                  "+/-=own life; L SEAT DELTA=edit any seat life; p=pass; q=leave; t=turn tracking; e/x/m/o=energy/exp/white mana/poison up; k=partner");
-  Serial.println("Bridge: name NAME; host CODE SEATS [LIFE]; join IDX [CODE]; claim S; life SEAT DELTA; start; pass; leave; scan; tune CH; status; cpu; json; rooms");
+  Serial.println("Bridge: name NAME; host CODE SEATS [LIFE]; join IDX [CODE]; claim S; life SEAT DELTA; start; pass; leave; scan; tune CH; status; cpu; json; rooms; wifi NAME<TAB>PASS | wifi reset");
   Serial.println("Counters: ctr SEAT TYPE DELTA [REF] (TYPE 0 poison,1 energy,2 exp,10 commander REF=src or src+6,11-16 WUBRGC mana,20 storm); partner SEAT 0|1; turns 0|1; deck TEXT; couple 0|1");
 }
 
@@ -448,6 +506,35 @@ void rxTap(const SoulDialProtocol::Packet& p, const uint8_t*, int8_t rssi) {
        p.context[0], p.context[1], p.context[2], p.context[3], p.context[4], b, rssi);
 }
 
+// wifi NAME<TAB>PASSWORD (a blank password keeps the current one) | wifi reset.
+// Saved to NVS, then the network restarts under the new name: every phone drops
+// off and has to join it. The name gets the same nearby-name check as at boot.
+bool wifiLabel(const char* s, size_t len, size_t min, size_t max) {
+  if (len < min || len > max) return false;
+  for (size_t i = 0; i < len; ++i) if ((uint8_t)s[i] < 32 || (uint8_t)s[i] > 126 || s[i] == '"' || s[i] == '\\') return false;
+  return true;
+}
+Result wifiCommand(const char* args) {
+  if (roomSlot() >= 0) return res(false, "Leave the room first: changing Wi-Fi drops every phone.");
+  if (scanning || pending.action || jw.on) return res(false, "Busy.");
+  while (*args == ' ') ++args;
+  const char* tab = strchr(args, '\t');
+  if (!tab && !strcmp(args, "reset")) {
+    prefs.remove("apssid"); prefs.remove("appass");
+    snprintf(ssidBase, sizeof ssidBase, "%s", DEFAULT_SSID); snprintf(apPass, sizeof apPass, "%s", SOULBRIDGE_AP_PASS);
+  } else {
+    const size_t nameLen = tab ? size_t(tab - args) : strlen(args);
+    const char* pw = tab ? tab + 1 : "";
+    if (!wifiLabel(args, nameLen, 1, 32)) return res(false, "Network name: 1-32 characters, no quotes or backslashes.");
+    if (*pw && !wifiLabel(pw, strlen(pw), 8, 63)) return res(false, "Password: 8-63 characters, no quotes or backslashes.");
+    snprintf(ssidBase, sizeof ssidBase, "%.*s", int(nameLen), args); prefs.putString("apssid", ssidBase);
+    if (*pw) { snprintf(apPass, sizeof apPass, "%s", pw); prefs.putString("appass", apPass); }
+  }
+  char why[110]; snprintf(why, sizeof why, "Wi-Fi is restarting as %s. Join it to keep playing.", ssidBase);
+  schedule(DoWifi, 0, 0, 0, 0, why);
+  return res(true, "Saved. Restarting Wi-Fi as %s.", ssidBase);
+}
+
 Result execute(const char* line) {
   const uint32_t now = vnow();
   char verb[12] = ""; int n = 0; sscanf(line, "%11s%n", verb, &n);
@@ -457,8 +544,9 @@ Result execute(const char* line) {
 
   if (is("name")) return setName(args) ? res(true, "Name set to %s.", nameOf(curSlot)) : res(false, "Enter a name (letters, up to 15).");
   if (is("deck")) { setDeck(args); return res(true, deckOf(curSlot)[0] ? "Deck set to %s." : "Deck cleared.", deckOf(curSlot)); }
-  if (curSlot && (is("h") || is("host") || is("couple") || is("book") || is("label")))
+  if (curSlot && (is("h") || is("host") || is("couple") || is("book") || is("label") || is("wifi")))
     return res(false, "Only Player 1 on this board can do that.");
+  if (is("wifi")) return wifiCommand(args);
   if (is("couple")) {
     if (sscanf(args, "%u", &a) != 1) return res(false, "couple 0|1");
     coupleCommander = a; prefs.putBool("couple", coupleCommander);
@@ -517,7 +605,8 @@ Result execute(const char* line) {
   if (is("scan")) {
     if (roomSlot() >= 0) return res(false, game->active() ? "Leave the room before scanning." : "Another player on this board is in a room.");
     if (scanning || pending.action) return res(false, "Busy.");
-    schedule(DoScan, 0, 0, 0, 0, "Scanning channels 1-11 (~12 s). Wi-Fi drops; rejoin SoulBridge if it does not reconnect.");
+    char why[110]; snprintf(why, sizeof why, "Scanning channels 1-11 (~12 s). Wi-Fi drops; rejoin %s if it does not reconnect.", apSsid);
+    schedule(DoScan, 0, 0, 0, 0, why);
     return res(true, "Scanning all channels.");
   }
   if (is("tune")) {
@@ -650,6 +739,11 @@ void runPending(uint32_t now) {
       logf("scan: from channel %u", homeChannel);
       break;
     case DoTune: applyChannel(uint8_t(p.a)); setNote("Channel changed."); break;
+    case DoWifi: {
+      esp_wifi_deauth_sta(0); pickSsid(false); startAp(radio.channel());
+      char m[96]; snprintf(m, sizeof m, "Wi-Fi is now %s.", apSsid); setNote(m);
+      break;
+    }
     default: break;
   }
   forcePush = true;
@@ -674,6 +768,8 @@ size_t buildState(char* out, size_t cap) {
   PUT("\"ch\":%u,\"name\":%s,\"mode\":\"%s\",\"coord\":%d,\"busy\":%d,\"scan\":%d,", radio.channel(), tmp, modeName(),
       coord, pending.action != None || jw.on, scanning);
   jstr(tmp, sizeof tmp, note, 90); PUT("\"note\":%s,", tmp);
+  jstr(tmp, sizeof tmp, apSsid, 32); PUT("\"ssid\":%s,", tmp);
+  jstr(tmp, sizeof tmp, ssidBase, 32); PUT("\"ssidBase\":%s,\"renamed\":%d,", tmp, ssidRenamed);
   jstr(tmp, sizeof tmp, deckOf(curSlot), 27); PUT("\"deck\":%s,\"couple\":%d,", tmp, coupleCommander);
   { unsigned freeSlots = 0; for (unsigned k = 1; k < MaxSlots; ++k) freeSlots += !slotToken[k][0] && !sessions[k]->active();
     PUT("\"extra\":%d,", sessions[0]->state.phase == SoulDialProtocol::Client::Joined && freeSlots > 0); }
@@ -884,16 +980,17 @@ void handleInbox() {
       }
       const int k = slotOfClient(m.client);
       if (k < 0) { reply(m.client, false, m.text, "View only: tap \"Join as a player\" or \"Take over\"."); continue; }
-      logf("ws[%d]> %s", k, m.text);
+      const bool secret = !strncmp(m.text, "wifi ", 5);  // carries the password: never echoed or logged
+      logf("ws[%d]> %s", k, secret ? "wifi (settings)" : m.text);
       use(unsigned(k)); const Result r = execute(m.text);
       use(0);
-      reply(m.client, r.ok, m.text, r.msg); forcePush = true;
+      reply(m.client, r.ok, secret ? "wifi" : m.text, r.msg); forcePush = true;
     }
   }
 }
 
 // ------------------------------------------------------------------ main
-char command[96]; unsigned used = 0;
+char command[128]; unsigned used = 0;
 
 void setup() {
   Serial.begin(115200);
@@ -906,11 +1003,16 @@ void setup() {
   String saved = prefs.isKey("name") ? prefs.getString("name", "Phone") : String("Phone"); snprintf(playerName, sizeof playerName, "%s", saved.c_str());
   if (prefs.isKey("deck")) snprintf(deckName, sizeof deckName, "%s", prefs.getString("deck", "").c_str());
   if (prefs.isKey("couple")) coupleCommander = prefs.getBool("couple", true);
+  if (prefs.isKey("apssid")) snprintf(ssidBase, sizeof ssidBase, "%s", prefs.getString("apssid", DEFAULT_SSID).c_str());
+  if (prefs.isKey("appass")) snprintf(apPass, sizeof apPass, "%s", prefs.getString("appass", SOULBRIDGE_AP_PASS).c_str());
   inbox = xQueueCreate(InboxSize, sizeof(Inbox));
 
   WiFi.persistent(false);
+  WiFi.mode(WIFI_STA);
+  pickSsid(true);
   WiFi.mode(WIFI_AP_STA);
   if (!startAp(1)) Serial.println("softAP failed");
+  recheckAt = millis() + 4000 + esp_random() % 3000;
   if (!radio.begin(1, true)) { Serial.println("Radio failed."); return; }
   radio.hopping = false;
   radio.loopback = true;  // our sessions hear each other (we may host a room our other phones join)
@@ -945,7 +1047,7 @@ void setup() {
   if (MDNS.begin(HOST_NAME)) MDNS.addService("http", "tcp", 80); else Serial.println("mDNS failed");
 
   logf("dhcp: %s", SOULBRIDGE_NO_GATEWAY ? "no router/DNS offered (phones keep cellular)" : "router + DNS offered");
-  logf("AP %s (WPA2) up on channel %u, ip %s, bssid %s; device id %08lX; player name %s", AP_SSID, radio.channel(),
+  logf("AP %s (WPA2) up on channel %u, ip %s, bssid %s; device id %08lX; player name %s", apSsid, radio.channel(),
        WiFi.softAPIP().toString().c_str(), WiFi.softAPmacAddress().c_str(), (unsigned long)radio.deviceId(), playerName);
   help();
 }
@@ -959,6 +1061,7 @@ void loop() {
   runPending(now);
   trackRooms(now);
   runJoinWait(now);
+  recheckSsid(millis());
   if (scanning && int32_t(now - scanStepAt) >= 0) {
     if (scanCh < 11) {
       ++scanCh; const bool ok = radio.tune(scanCh); scanStepAt = now + 1000;
