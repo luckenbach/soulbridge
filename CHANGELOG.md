@@ -13,6 +13,10 @@ All notable changes to SoulBridge. Versions follow [Semantic Versioning](https:/
   A second check a few seconds later catches two boards powered on together: the one with the
   higher MAC renames. The page shows the name in use.
 
+### Changed
+- **XIAO ESP32-C5 starts faster.** It stays on 2.4 GHz (where Soul Dial and the board's network
+  are), so its startup scan takes about 2 s instead of 9.
+
 ## [0.1.1] - 2026-12-27
 
 ### Changed

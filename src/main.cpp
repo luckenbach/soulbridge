@@ -197,7 +197,7 @@ void renameSsid() {
   uint8_t mac[6]; apMac(mac);
   snprintf(apSsid, sizeof apSsid, "%.27s-%02X%02X", ssidBase, mac[4], mac[5]); ssidRenamed = true;
 }
-// Choose apSsid by scanning for ssidBase (blocking, ~2 s; the soft AP may be up).
+// Choose apSsid by scanning for ssidBase (blocking, ~2 s on 2.4 GHz; the soft AP may be up).
 // jitter: boards powered on together don't scan in lockstep.
 void pickSsid(bool jitter) {
   if (jitter) delay(esp_random() % 2000);
@@ -1009,6 +1009,10 @@ void setup() {
 
   WiFi.persistent(false);
   WiFi.mode(WIFI_STA);
+#if SOC_WIFI_SUPPORT_5G
+  // Soul Dial and the soft AP live on 2.4 GHz channels 1-11; skipping 5 GHz keeps scans short (~2 s, not ~9).
+  WiFi.setBandMode(WIFI_BAND_MODE_2G_ONLY);
+#endif
   pickSsid(true);
   WiFi.mode(WIFI_AP_STA);
   if (!startAp(1)) Serial.println("softAP failed");
