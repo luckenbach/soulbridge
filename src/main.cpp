@@ -530,7 +530,7 @@ Result wifiCommand(const char* args) {
     snprintf(ssidBase, sizeof ssidBase, "%.*s", int(nameLen), args); prefs.putString("apssid", ssidBase);
     if (*pw) { snprintf(apPass, sizeof apPass, "%s", pw); prefs.putString("appass", apPass); }
   }
-  char why[110]; snprintf(why, sizeof why, "Wi-Fi is restarting as %s. Join it to keep playing.", ssidBase);
+  char why[110]; snprintf(why, sizeof why, "Wi-Fi is restarting as %s. Not listed? Toggle Wi-Fi or add it by name.", ssidBase);
   schedule(DoWifi, 0, 0, 0, 0, why);
   return res(true, "Saved. Restarting Wi-Fi as %s.", ssidBase);
 }

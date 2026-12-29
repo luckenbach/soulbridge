@@ -108,7 +108,8 @@ and can **Take over** Player 1. A phone keeps its slot across sleep and reload. 
 reconnecting it shows "Connecting…".
 
 **Board Wi-Fi** (Player 1, outside a room) changes the network's name and password. Saving
-restarts the network, so every phone drops off and has to join the new one. The settings survive
+restarts the network, so every phone drops off and has to join the new one. A phone may keep
+showing the old name for a while; toggle its Wi-Fi off and on, or add the network by name. The settings survive
 reboots and reflashing; **Defaults** goes back to `SoulBridge` / `paythe1!`.
 
 If another network with the board's name is nearby when it starts (say, a second SoulBridge), the

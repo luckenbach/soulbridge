@@ -135,8 +135,8 @@ body.sheet-open #sheetBack{display:block}body.sheet-open #sheet{transform:none}
 
 <section class="act" id="wifiSec"><h2>Board Wi-Fi</h2>
 <div id="wifiNow" style="margin-bottom:10px"></div>
-<input id="ssid" maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Network name">
-<input id="wpass" type="password" maxlength="63" autocomplete="new-password" placeholder="New password (blank keeps it)" style="margin-top:8px">
+<input id="ssid" maxlength="32" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Network name">
+<input id="wpass" type="password" maxlength="63" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="New password (blank keeps it)" style="margin-top:8px">
 <label class="switch"><span>Show password</span><input type="checkbox" id="showPass"></label>
 <div class="row"><button class="pri" id="saveWifi">Save &amp; restart</button><button class="fit" id="resetWifi">Defaults</button></div>
 <div class="hint">Saving drops every phone; join the new network to come back. Only Player 1 can change this, outside a room. If two boards share a name, the later one adds the end of its address (like -3F2A).</div></section>
