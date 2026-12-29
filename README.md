@@ -14,6 +14,10 @@ Host a game your friends' Dials join, or join a Dial's game, with no app to inst
 > endorsed or supported by the maker of Soul Dial. "Soul Dial" is used only to
 > describe compatibility.
 
+**Status:** the latest release is [0.1.1](https://github.com/luckenbach/soulbridge/releases/tag/v0.1.1).
+`main` also has **Board Wi-Fi** settings and the nearby-name check (see the
+[changelog](CHANGELOG.md)); they ship in the next release, or build from source to try them now.
+
 ## Contents
 
 - [Features](#features)
@@ -40,12 +44,15 @@ Host a game your friends' Dials join, or join a Dial's game, with no app to inst
 - **Edit any seat.** Seats without a device appear as "Player N", as on the Dial, and anyone can
   change their life and counters and pass their turns. "Pass for NAME…" takes the turn from a
   player who forgot, after a confirm.
-- **Several phones, one board.** Up to four players per board, each with their own seat. Any
-  other browser watches read-only.
+- **Several phones, one board.** Every phone that opens the page is its own player, up to four per
+  board, with no sign-up step. A fifth browser watches read-only.
 - **Survives restarts.** The hosting board saves the room to flash and picks the game back up
-  after a reboot or reflash, and phones reconnect on their own.
+  after a reboot or a firmware update, and phones reconnect on their own.
+- **Your own network.** Player 1 can rename the board's Wi-Fi and change its password from the
+  page. Two boards that start near each other pick different names (`SoulBridge-3F2A`), so phones
+  don't mix them up.
 - **Shared Storm, Day/Night and game clock**, turn tracking, light and dark themes.
-- **Small and offline.** The whole UI is one page of about 9.4 KB gzipped, served by the board.
+- **Small and offline.** The whole UI is one page of about 10 KB gzipped, served by the board.
   Your phone keeps using cellular for the internet.
 
 ## Screenshots
@@ -109,8 +116,10 @@ reconnecting it shows "Connecting…".
 
 **Board Wi-Fi** (Player 1, outside a room) changes the network's name and password. Saving
 restarts the network, so every phone drops off and has to join the new one. A phone may keep
-showing the old name for a while; toggle its Wi-Fi off and on, or add the network by name. The settings survive
-reboots and reflashing; **Defaults** goes back to `SoulBridge` / `paythe1!`.
+showing the old name for a while; toggle its Wi-Fi off and on, or add the network by name. The
+settings survive reboots and firmware updates flashed with `pio run -t upload`; **Defaults** goes
+back to `SoulBridge` / `paythe1!`. Flashing a full release image at `0x0` overwrites the saved
+settings area, so the board starts again with the defaults (and forgets a saved room).
 
 If another network with the board's name is nearby when it starts (say, a second SoulBridge), the
 board adds the end of its address to its own name, for example `SoulBridge-3F2A`, so phones can't
