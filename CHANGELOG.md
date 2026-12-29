@@ -2,6 +2,21 @@
 
 All notable changes to SoulBridge. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- **Board Wi-Fi settings.** Player 1 can set the network name and password from the page (or with
+  `wifi` on the serial console). They are kept across reboots; **Defaults** / `wifi reset` restores
+  `SoulBridge` and the build's password.
+- **Two boards near each other get different names.** At startup the board scans for another
+  network with its name and, if it hears one, adds the end of its MAC address (`SoulBridge-3F2A`).
+  A second check a few seconds later catches two boards powered on together: the one with the
+  higher MAC renames. The page shows the name in use.
+
+### Changed
+- **XIAO ESP32-C5 starts faster.** It stays on 2.4 GHz (where Soul Dial and the board's network
+  are), so its startup scan takes about 2 s instead of 9.
+
 ## [0.1.1] - 2026-12-27
 
 ### Changed

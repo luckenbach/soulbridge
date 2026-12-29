@@ -5,7 +5,7 @@ import asyncio, json, sys, os, time
 from aiohttp import web
 HERE = os.path.dirname(os.path.abspath(__file__))
 PAGE = os.path.join(HERE, '..', 'web', 'index.html')
-st = dict(t='s', ch=1, name='Phone', deck='', couple=1, mode='idle', coord=0, busy=0, scan=0, note='',
+st = dict(t='s', ch=1, name='Phone', deck='', couple=1, mode='idle', coord=0, busy=0, scan=0, note='', ssid='SoulBridge', ssidBase='SoulBridge', renamed=0,
           rooms=[dict(code='4C1E', seats=4, game=1, ch=1, old=0), dict(code='77F0', seats=2, game=0, ch=6, old=1)])
 clients = []; ctl = [None]
 ME = 'A1B2C3D4'
@@ -66,6 +66,9 @@ def run(cmd):
         st['active'] = (st['active'] + 1) % st['seats']; st['canPass'] = int(st['active'] == st['sel'] or st['seat'][st['active']]['o'] == '00000000'); st['turns'] += 1; return True, 'Turn passed (override).'
     if v == 'leave': st.update(mode='idle', coord=0); return True, 'Left the room.'
     if v == 'scan': return True, 'Scanning all channels.'
+    if v == 'wifi':  # wifi NAME<TAB>PASS | wifi reset (the mock never restarts anything)
+        name = 'SoulBridge' if a == 'reset' else a.split('\t')[0]
+        st.update(ssid=name, ssidBase=name, renamed=0); return True, 'Saved. Restarting Wi-Fi as %s.' % name
     return False, 'Unknown command.'
 CTL_TOKEN = ['']
 async def ws(req):
@@ -81,7 +84,7 @@ async def ws(req):
         if t.startswith('takeover'):
             ctl[0] = w; CTL_TOKEN[0] = t[9:].strip() or CTL_TOKEN[0]; await roles(); continue
         if w is not ctl[0]: await w.send_str(json.dumps(dict(t='r', ok=False, cmd=t, msg='View only'))); continue
-        ok, msg = run(t); await w.send_str(json.dumps(dict(t='r', ok=ok, cmd=t, msg=msg))); await push()
+        ok, msg = run(t); await w.send_str(json.dumps(dict(t='r', ok=ok, cmd='wifi' if t.startswith('wifi ') else t, msg=msg))); await push()
     clients.remove(w)
     if ctl[0] is w: ctl[0] = None; await roles()
     return w

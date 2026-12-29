@@ -133,6 +133,14 @@ body.sheet-open #sheetBack{display:block}body.sheet-open #sheet{transform:none}
 <label class="switch" id="turnRow"><span>Turn tracking</span><input type="checkbox" id="turnsOn"></label>
 </section>
 
+<section class="act" id="wifiSec"><h2>Board Wi-Fi</h2>
+<div id="wifiNow" style="margin-bottom:10px"></div>
+<input id="ssid" maxlength="32" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Network name">
+<input id="wpass" type="password" maxlength="63" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="New password (blank keeps it)" style="margin-top:8px">
+<label class="switch"><span>Show password</span><input type="checkbox" id="showPass"></label>
+<div class="row"><button class="pri" id="saveWifi">Save &amp; restart</button><button class="fit" id="resetWifi">Defaults</button></div>
+<div class="hint">Saving drops every phone; join the new network to come back. Only Player 1 can change this, outside a room. If two boards share a name, the later one adds the end of its address (like -3F2A).</div></section>
+
 <div id="sheetBack"></div>
 <div id="sheet" role="dialog" aria-modal="true"></div>
 <div id="toast"></div>
@@ -160,7 +168,7 @@ function connect(){
     else if(m.t==='role'){ctl=m.ctl;slot=m.slot;render()}
     else if(m.t==='r'){toast(m.msg)}
     else if(m.t==='full'){toast(m.msg);retry=5000}
-    else if(m.t==='move'){const b=$('banner');b.textContent=(m.ch?'Moving Wi-Fi to channel '+m.ch+'. ':'')+m.why+' Reconnect to SoulBridge if the page stops updating.';b.style.display='block'}};
+    else if(m.t==='move'){const b=$('banner');b.textContent=(m.ch?'Moving Wi-Fi to channel '+m.ch+'. ':'')+m.why+(m.ch?' Reconnect to '+(S&&S.ssid||'SoulBridge')+' if the page stops updating.':'');b.style.display='block'}};
 }
 // The firmware pushes at least every 10 s; a silent socket after sleep is dead.
 function wake(){retry=500;if(!ws||ws.readyState!==1||Date.now()-lastMsg>4000)connect()}
@@ -186,6 +194,8 @@ function render(){
   $('ch').textContent='ch '+S.ch+(S.scan?' · scanning':'');
   setVal('name',S.name);setVal('deck',S.deck||'');
   $('couple').checked=!!S.couple;$('coupleRow').classList.toggle('hidden',slot>0);$('hostSec').classList.toggle('hidden',slot>0);
+  $('wifiSec').classList.toggle('hidden',slot>0);setVal('ssid',S.ssidBase||'');
+  $('wifiNow').innerHTML='This board\'s network: <b>'+esc(S.ssid||'')+'</b>'+(S.renamed?'<div class="hint">Another network called '+esc(S.ssidBase)+' was nearby, so this board added the end of its address.</div>':'');
   const inRoom=S.mode==='joining'||S.mode==='joined';
   $('idle').classList.toggle('hidden',inRoom||S.mode==='lost');
   $('room').classList.toggle('hidden',!inRoom);
@@ -310,7 +320,15 @@ document.addEventListener('click',e=>{
   const s=e.target.closest('[data-seat]');if(s&&S&&S.started){const i=+s.dataset.seat;if(S.seat[i])openSheet(i)}
 });
 $('sheetBack').onclick=closeSheet;
-['name','deck'].forEach(id=>$(id).addEventListener('input',()=>dirty[id]=true));
+['name','deck','ssid'].forEach(id=>$(id).addEventListener('input',()=>dirty[id]=true));
+$('showPass').onchange=()=>{$('wpass').type=$('showPass').checked?'text':'password'};
+const WIFI_OK=/^[\x20-\x21\x23-\x5b\x5d-\x7e]*$/;  // printable ASCII without quotes or backslashes
+$('saveWifi').onclick=()=>{const n=$('ssid').value,p=$('wpass').value;
+  if(!n.trim()||n.length>32||!WIFI_OK.test(n)){toast('Network name: 1-32 characters, no quotes or backslashes');return}
+  if(p&&(p.length<8||p.length>63||!WIFI_OK.test(p))){toast('Password: 8-63 characters, no quotes or backslashes');return}
+  if(!confirm('Restart Wi-Fi as "'+n.trim()+'"'+(p?' with the new password':'')+'? Every phone drops off and has to join it.'))return;
+  send('wifi '+n.trim()+'\t'+p);dirty.ssid=false;$('wpass').value='';$('ssid').blur()};
+$('resetWifi').onclick=()=>{if(confirm('Go back to the default network name and password? Every phone drops off.'))send('wifi reset')};
 $('saveName').onclick=()=>{const v=$('name').value.trim();if(!v){toast('Enter a name');return}send('name '+v);dirty.name=false;$('name').blur()};
 $('saveDeck').onclick=()=>{send('deck '+$('deck').value.trim());dirty.deck=false;$('deck').blur()};
 $('couple').onchange=()=>send('couple '+($('couple').checked?1:0));
