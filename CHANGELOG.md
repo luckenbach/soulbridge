@@ -2,7 +2,7 @@
 
 All notable changes to SoulBridge. Versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.1.2] - 2026-12-29
 
 ### Added
 - **Board Wi-Fi settings.** Player 1 can set the network name and password from the page (or with
@@ -16,6 +16,10 @@ All notable changes to SoulBridge. Versions follow [Semantic Versioning](https:/
 ### Changed
 - **XIAO ESP32-C5 starts faster.** It stays on 2.4 GHz (where Soul Dial and the board's network
   are), so its startup scan takes about 2 s instead of 9.
+
+### Notes
+- Flashing a full release image at `0x0` resets saved settings (board Wi-Fi, player name, saved
+  room) to defaults; updates flashed with `pio run -t upload` keep them.
 
 ## [0.1.1] - 2026-12-27
 
@@ -57,6 +61,7 @@ First public release, with prebuilt images for three boards.
 First tagged build: host and join Soul Dial rooms (firmware 674f32b9) from a phone, several players
 per board, any-seat edits, "Pass for…", the full counter sheet, and host resume after a reboot.
 
+[0.1.2]: https://github.com/luckenbach/soulbridge/releases/tag/v0.1.2
 [0.1.1]: https://github.com/luckenbach/soulbridge/releases/tag/v0.1.1
 [0.1.0]: https://github.com/luckenbach/soulbridge/releases/tag/v0.1.0
 [0.1.0-alpha.1]: https://github.com/luckenbach/soulbridge/releases/tag/v0.1.0-alpha.1

@@ -15,7 +15,7 @@
   any newer ones, by majority when several Dials report; a turn the Dials saw but the image
   missed is moved forward the same way. Verified on hardware: a lost life, poison or pass
   came back within about 3–5 s of the Dial rejoining.
-  After a reboot or reflash it restores the room within about a second, with the same
+  After a reboot or an app update (`pio run -t upload`) it restores the room within about a second, with the same
   code, room ID and revisions. Joined Dials and this board's other phones carry on
   (verified with a Soul Dial and a quick-added player). The restore is quiet: no full-state
   burst, because a Dial treated that mid-game burst as a game start and showed its "pick
