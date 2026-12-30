@@ -1142,6 +1142,7 @@ void handleInbox() {
 
 // ------------------------------------------------------------------ main
 char command[128]; unsigned used = 0;
+uint32_t radioFailedAt = 0;  // setup() could not start ESP-NOW
 
 void setup() {
   Serial.begin(115200);
@@ -1171,7 +1172,14 @@ void setup() {
   WiFi.mode(WIFI_AP_STA);
   if (!startAp(1)) Serial.println("softAP failed");
   recheckAt = millis() + 4000 + esp_random() % 3000;
-  if (!radio.begin(1, true)) { Serial.println("Radio failed."); return; }
+  // ESP-NOW failing to start leaves nothing to serve. Retry, then say so in the network name
+  // (NAME-ERR, visible without a serial cable) and restart the board from loop() after 30 s.
+  bool radioOk = false;
+  for (unsigned i = 0; i < 3 && !radioOk; ++i) if (!(radioOk = radio.begin(1, true))) { Serial.println("Radio failed."); delay(500); }
+  if (!radioOk) {
+    snprintf(apSsid, sizeof apSsid, "%.28s-ERR", ssidBase); startAp(1); radioFailedAt = millis() | 1;
+    logf("Radio failed. Network renamed %s; restarting in 30 s.", apSsid); return;
+  }
   radio.hopping = false;
   radio.loopback = true;  // our sessions hear each other (we may host a room our other phones join)
   loadSlots();
@@ -1220,7 +1228,7 @@ void setup() {
 }
 
 void loop() {
-  if (!game) { delay(10); return; }
+  if (!game) { if (radioFailedAt && millis() - radioFailedAt >= 30000) ESP.restart(); delay(10); return; }
   const uint32_t now = vnow();
   radio.poll(sessions, MaxSlots, now);
   dns.processNextRequest();
