@@ -58,7 +58,7 @@ char* deckOf(unsigned k) { return k ? slotDeck[k] : deckName; }
 bool coupleCommander = true;  // commander damage also lowers life (Soul Dial default)
 
 // ---------------------------------------------------------------- web inbox
-struct Inbox { uint32_t client; uint8_t kind; char text[128]; };  // kind 0 connect, 1 disconnect, 2 text, 3 admin
+struct Inbox { uint32_t client, ip; uint8_t kind; char text[128]; };  // kind 0 connect (ip: its address), 1 disconnect, 2 text, 3 admin
 QueueHandle_t inbox;
 // Commands are refused with "busy" once only InboxReserve slots are left, so
 // connect/disconnect events always fit (a lost disconnect could leave a dead
@@ -75,7 +75,9 @@ uint32_t slotClient[MaxSlots] = {};  // ws id acting as each slot's player; 0 = 
 IPAddress slotIp[MaxSlots]; uint32_t slotIpAt[MaxSlots] = {};
 const uint32_t SlotIpKeepMs = 10 * 60 * 1000;
 #define controller slotClient[0]
-struct ClientInfo { uint32_t id; char token[24]; uint32_t fullSince; } clientInfo[MaxClients] = {};
+// The loop never holds an AsyncWebSocketClient*: the AsyncTCP task deletes a client
+// when it disconnects. It uses the id-based ws calls (locked) and the IP kept here.
+struct ClientInfo { uint32_t id; char token[24]; uint32_t fullSince, ip; } clientInfo[MaxClients] = {};
 ClientInfo* infoOf(uint32_t id) { for (auto& c : clientInfo) if (c.id == id) return &c; return nullptr; }
 char* tokenOf(unsigned k);
 // A browser's other tabs (same token) share its seat, so opening the page twice never demotes one to a viewer.
@@ -124,6 +126,10 @@ struct Seen { bool used = false; uint16_t code = 0; uint32_t sender = 0; uint8_t
 static const uint32_t SeenKeepMs = 90000;
 // A join waits for a fresh beacon on the room's channel, then joins pinned to it.
 struct JoinWait { bool on = false, moved = false; uint16_t code = 0; uint32_t sender = 0, since = 0, until = 0; unsigned slot = 0; } jw;
+// Intentional (reviewed for Gitea #9): 4 KB per slot. The worst-case state is
+// about 2.6 KB (4 seats, long escaped labels, every counter, 8 rooms), so a
+// "right-sized" 2 KB buffer would overflow. If RAM is ever tight, keep a
+// 32-bit hash per slot instead of the copy; don't shrink the buffer.
 char lastState[MaxSlots][4096];
 char note[96] = "";  // last notable event, shown in the UI
 
@@ -135,6 +141,10 @@ void logf(const char* fmt, ...) {
 void setNote(const char* s) { snprintf(note, sizeof note, "%s", s); logf("note: %s", note); }
 
 // JSON string escape for short ASCII labels.
+// Intentional (reviewed for Gitea #12): bytes >= 128 are dropped, never escaped.
+// Dropping every one means a UTF-8 sequence can't be cut in half, so the JSON
+// stays valid; labels are ASCII by contract (cleanLabel/wifiLabel clean input,
+// the Dial's font is ASCII). Don't add \u escapes here without changing both.
 size_t jstr(char* out, size_t cap, const char* s, size_t max = 32) {
   size_t n = 0; if (cap < 3) return 0; out[n++] = '"';
   for (size_t i = 0; s && s[i] && i < max && n + 3 < cap; ++i) {
@@ -308,6 +318,10 @@ void saveHost(uint32_t now) {
   const uint32_t key = h->hostChangeKey();
   if (key != hostSeenKey) { hostSeenKey = key; hostChangedAt = now; }
   const bool changed = key != hostKey;
+  // Intentional (reviewed for Gitea #11): the ~2 KB image is written at most every
+  // 2 s while edits happen (after 300 ms of quiet), plus a 60 s refresh. NVS has
+  // 20 KB here for ~4 KB of data; an edit lost to a crash between saves comes
+  // back from the Dials' own reports on restore. Don't write on every edit.
   if (!(changed && (now - hostChangedAt >= 300 || now - hostSavedAt >= 2000)) && !(now - hostSavedAt >= 60000)) return;
   if (!h->hostImage(hostImg, now)) return;
   prefs.putBytes("host", &hostImg, sizeof hostImg); hostKey = key; hostSavedAt = now;
@@ -466,6 +480,9 @@ void printCpu() {
   for (unsigned i = 0; i < n; ++i) prev[i] = {now[i].xTaskNumber, now[i].ulRunTimeCounter};
   prevCount = n;
 }
+// Intentional (reviewed for Gitea #16): the "SerialCounter:" line lists the
+// original SerialCounter-compatible commands (docs/DEVELOPMENT.md); it is not a
+// leftover name. The "Bridge:" line lists SoulBridge's own.
 void help() {
   Serial.println("SerialCounter: l=list rooms; h HEXCODE SEATS=create; j INDEX=join; J INDEX CH=join forcing channel; c SEAT=claim; s=start; "
                  "+/-=own life; L SEAT DELTA=edit any seat life; p=pass; q=leave; t=turn tracking; e/x/m/o=energy/exp/white mana/poison up; k=partner");
@@ -768,7 +785,9 @@ static const uint8_t OptionalSeat[] = {Treasure, Radiation, Food, CommanderTax, 
 size_t buildState(char* out, size_t cap) {
   const auto& s = game->state; const bool coord = game->isCoordinator(); const bool act = game->active();
   size_t n = 0; char tmp[64];
-#define PUT(...) do { int w = snprintf(out + n, n < cap ? cap - n : 0, __VA_ARGS__); if (w > 0) n += size_t(w); } while (0)
+  // Once a write is truncated n >= cap (the caller's overflow check) and later writes are skipped,
+  // so out + n never points past the buffer.
+#define PUT(...) do { if (n < cap) { const int w = snprintf(out + n, cap - n, __VA_ARGS__); if (w > 0) n += size_t(w); } } while (0)
   jstr(tmp, sizeof tmp, nameOf(curSlot), 15);
   PUT("{\"t\":\"s\",\"slot\":%u,", curSlot);
   PUT("\"ch\":%u,\"name\":%s,\"mode\":\"%s\",\"coord\":%d,\"busy\":%d,\"scan\":%d,", radio.channel(), tmp, modeName(),
@@ -850,7 +869,7 @@ void onWs(AsyncWebSocket* server, AsyncWebSocketClient* c, AwsEventType type, vo
       c->text("{\"t\":\"full\",\"msg\":\"Too many browsers are connected to SoulBridge. Close one, then reload.\"}");
       c->close(); return;
     }
-    m.kind = 0;
+    m.kind = 0; m.ip = uint32_t(c->remoteIP());
   } else if (type == WS_EVT_DISCONNECT) m.kind = 1;
   else if (type == WS_EVT_DATA) {
     auto* info = static_cast<AwsFrameInfo*>(arg);
@@ -870,7 +889,8 @@ void servePage(AsyncWebServerRequest* r) {
 // No captive portal: the OS connectivity checks are answered "online", so
 // phones treat SoulBridge as a normal network and the page runs in the real
 // browser (the captive mini-browser is killed when the phone sleeps).
-// These run in the AsyncTCP task: Serial only (no Session access).
+// These run in the AsyncTCP task: Serial only (no Session access). Intentional
+// (reviewed for Gitea #16): one log line per page load or OS probe, not per loop.
 void probeLog(AsyncWebServerRequest* r, const char* what) { Serial.printf("http: %s%s -> %s\n", r->host().c_str(), r->url().c_str(), what); }
 void appleOnline(AsyncWebServerRequest* r) {
   probeLog(r, "online (apple)");
@@ -943,11 +963,10 @@ void dropClient(uint32_t client, const char* why) {
 void checkClients(uint32_t now) {
   for (auto& c : clientInfo) {
     if (!c.id) continue;
-    AsyncWebSocketClient* w = ws.client(c.id);
-    if (!w || w->status() != WS_CONNECTED) { dropClient(c.id, "gone"); continue; }
-    if (!w->queueIsFull()) { c.fullSince = 0; continue; }
+    if (!ws.hasClient(c.id)) { dropClient(c.id, "gone"); continue; }
+    if (ws.availableForWrite(c.id)) { c.fullSince = 0; continue; }
     if (!c.fullSince) c.fullSince = now ? now : 1;
-    else if (now - c.fullSince >= 10000) { logf("ws: client %lu stalled; closing it", (unsigned long)c.id); w->close(); dropClient(c.id, "closed"); }
+    else if (now - c.fullSince >= 10000) { logf("ws: client %lu stalled; closing it", (unsigned long)c.id); ws.close(c.id); dropClient(c.id, "closed"); }
   }
 }
 
@@ -964,7 +983,7 @@ void notePhones(uint32_t now) {
     if (!c.id) continue;
     const int k = slotOfClient(c.id);
     if (k < 0) continue;
-    if (AsyncWebSocketClient* w = ws.client(c.id)) { slotIp[k] = w->remoteIP(); slotIpAt[k] = now ? now : 1; }
+    if (c.ip) { slotIp[k] = IPAddress(c.ip); slotIpAt[k] = now ? now : 1; }
   }
 }
 // The slot this phone plays: one of its other sockets holds it, or it played it
@@ -972,8 +991,7 @@ void notePhones(uint32_t now) {
 int phoneSlot(uint32_t client, const IPAddress& ip, uint32_t now) {
   for (auto& c : clientInfo) {
     if (!c.id || c.id == client) continue;
-    AsyncWebSocketClient* o = ws.client(c.id);
-    const int k = o && o->remoteIP() == ip ? slotOfClient(c.id) : -1;
+    const int k = c.ip && IPAddress(c.ip) == ip && ws.hasClient(c.id) ? slotOfClient(c.id) : -1;
     if (k >= 0) return k;
   }
   for (unsigned k = 0; k < MaxSlots; ++k)
@@ -1021,9 +1039,8 @@ void buildAdminStatus() {
   bool first = true;
   for (auto& c : clientInfo) {
     if (!c.id) continue;
-    AsyncWebSocketClient* w = ws.client(c.id);
     put("%s{\"ws\":%lu,\"ip\":\"%s\",\"slot\":%d,\"stalled\":%s}", first ? "" : ",", (unsigned long)c.id,
-        w ? w->remoteIP().toString().c_str() : "?", slotOfClient(c.id), c.fullSince ? "true" : "false");
+        c.ip ? IPAddress(c.ip).toString().c_str() : "?", slotOfClient(c.id), c.fullSince ? "true" : "false");
     first = false;
   }
   put("]}");
@@ -1067,9 +1084,9 @@ void handleInbox() {
     if (m.kind == 0) {
       bool placed = false;
       for (auto& id : clients) if (!id) { id = m.client; placed = true; break; }
-      for (auto& c : clientInfo) if (!c.id) { c = ClientInfo{}; c.id = m.client; break; }
+      for (auto& c : clientInfo) if (!c.id) { c = ClientInfo{}; c.id = m.client; c.ip = m.ip; break; }
       if (!placed) {  // the table is full of sockets not yet seen gone: refuse rather than starve
-        if (AsyncWebSocketClient* w = ws.client(m.client)) { w->text("{\"t\":\"full\",\"msg\":\"SoulBridge is busy. Reload in a moment.\"}"); w->close(); }
+        ws.text(m.client, "{\"t\":\"full\",\"msg\":\"SoulBridge is busy. Reload in a moment.\"}"); ws.close(m.client);
         if (auto* c = infoOf(m.client)) *c = ClientInfo{};
         continue;
       }
@@ -1097,10 +1114,10 @@ void handleInbox() {
         // The same phone's other tab can carry another token (soulbridge.local and
         // 192.168.4.1 keep separate storage); every phone has its own IP on this
         // network, so a socket from a seated phone's IP shares that seat.
-        if (!bound && tok[0]) if (AsyncWebSocketClient* w = ws.client(m.client)) {
-          const int k = phoneSlot(m.client, w->remoteIP(), millis());
+        if (ClientInfo* me = infoOf(m.client)) if (!bound && tok[0] && me->ip && ws.hasClient(m.client)) {
+          const int k = phoneSlot(m.client, IPAddress(me->ip), millis());
           if (k >= 0) {
-            if (auto* me = infoOf(m.client)) memcpy(me->token, tokenOf(unsigned(k)), sizeof me->token);
+            memcpy(me->token, tokenOf(unsigned(k)), sizeof me->token);
             logf("ws: client %lu shares slot %d with its phone's other tab", (unsigned long)m.client, k);
             bound = true;
           }
@@ -1141,6 +1158,7 @@ void handleInbox() {
 
 // ------------------------------------------------------------------ main
 char command[128]; unsigned used = 0;
+uint32_t radioFailedAt = 0;  // setup() could not start ESP-NOW
 
 void setup() {
   Serial.begin(115200);
@@ -1170,7 +1188,14 @@ void setup() {
   WiFi.mode(WIFI_AP_STA);
   if (!startAp(1)) Serial.println("softAP failed");
   recheckAt = millis() + 4000 + esp_random() % 3000;
-  if (!radio.begin(1, true)) { Serial.println("Radio failed."); return; }
+  // ESP-NOW failing to start leaves nothing to serve. Retry, then say so in the network name
+  // (NAME-ERR, visible without a serial cable) and restart the board from loop() after 30 s.
+  bool radioOk = false;
+  for (unsigned i = 0; i < 3 && !radioOk; ++i) if (!(radioOk = radio.begin(1, true))) { Serial.println("Radio failed."); delay(500); }
+  if (!radioOk) {
+    snprintf(apSsid, sizeof apSsid, "%.28s-ERR", ssidBase); startAp(1); radioFailedAt = millis() | 1;
+    logf("Radio failed. Network renamed %s; restarting in 30 s.", apSsid); return;
+  }
   radio.hopping = false;
   radio.loopback = true;  // our sessions hear each other (we may host a room our other phones join)
   loadSlots();
@@ -1218,8 +1243,12 @@ void setup() {
   help();
 }
 
+// Intentional (reviewed for Gitea #15): no loop watchdog yet. A false trip
+// reboots the board mid-game; the slowest blocking call is the Wi-Fi rename
+// scan (pickSsid, ~2 s). enableLoopWDT() is the one-liner once a hardware
+// soak test shows no false trips.
 void loop() {
-  if (!game) { delay(10); return; }
+  if (!game) { if (radioFailedAt && millis() - radioFailedAt >= 30000) ESP.restart(); delay(10); return; }
   const uint32_t now = vnow();
   radio.poll(sessions, MaxSlots, now);
   dns.processNextRequest();
