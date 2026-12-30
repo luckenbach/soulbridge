@@ -57,7 +57,7 @@ char* deckOf(unsigned k) { return k ? slotDeck[k] : deckName; }
 bool coupleCommander = true;  // commander damage also lowers life (Soul Dial default)
 
 // ---------------------------------------------------------------- web inbox
-struct Inbox { uint32_t client; uint8_t kind; char text[128]; };  // kind 0 connect, 1 disconnect, 2 text
+struct Inbox { uint32_t client; uint8_t kind; char text[128]; };  // kind 0 connect, 1 disconnect, 2 text, 3 admin
 QueueHandle_t inbox;
 // Commands are refused with "busy" once only InboxReserve slots are left, so
 // connect/disconnect events always fit (a lost disconnect could leave a dead
@@ -879,6 +879,45 @@ void notFound(AsyncWebServerRequest* r) {
   r->send(404, "text/plain", "Not here. Open http://soulbridge.local/ or http://192.168.4.1/");
 }
 
+// /admin status snapshot (see the admin section below).
+char adminStatus[1536] = "{}";
+portMUX_TYPE adminLock = portMUX_INITIALIZER_UNLOCKED;
+static const char AdminPage[] PROGMEM = R"HTML(<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>SoulBridge admin</title><style>
+:root{color-scheme:light dark;--bg:#fff;--fg:#111;--mu:#666;--ln:#ddd;--ac:#7a3cff}
+@media(prefers-color-scheme:dark){:root{--bg:#121214;--fg:#eee;--mu:#999;--ln:#333;--ac:#a98bff}}
+body{background:var(--bg);color:var(--fg);font:15px system-ui,sans-serif;margin:0;padding:16px;max-width:640px}
+h1{font-size:20px;margin:0 0 4px}p{color:var(--mu);margin:4px 0 12px}table{border-collapse:collapse;width:100%;margin:8px 0 16px}
+th,td{text-align:left;padding:6px 4px;border-bottom:1px solid var(--ln);font-size:14px}th{color:var(--mu);font-weight:500}
+button{font:inherit;padding:10px 14px;border-radius:8px;border:1px solid var(--ac);background:none;color:var(--ac);margin:0 8px 8px 0}
+button.d{background:var(--ac);color:var(--bg)}#msg{min-height:1.4em}</style></head><body>
+<h1>SoulBridge admin</h1><p id="sum">Loading…</p>
+<h3>Player slots</h3><table><thead><tr><th>Slot</th><th>Name</th><th>Browser</th><th>Room</th></tr></thead><tbody id="slots"></tbody></table>
+<h3>Connected browsers</h3><table><thead><tr><th>Socket</th><th>IP</th><th>Slot</th></tr></thead><tbody id="br"></tbody></table>
+<button onclick="act('kick','Disconnect every browser? Pages reconnect by themselves and keep their slots.')">Disconnect all browsers</button>
+<button class="d" onclick="act('reset','Reset players? Every browser is disconnected and slots are handed out again in the order phones reconnect. Rooms in progress keep their seats.')">Reset players</button>
+<p id="msg"></p><p><a href="/">Back to SoulBridge</a></p><script>
+const $=id=>document.getElementById(id),e=s=>String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+async function load(){try{const s=await(await fetch('/admin/status',{cache:'no-store'})).json();
+$('sum').textContent=`${s.stations} phone(s) on Wi-Fi · ${s.sockets} socket(s) · up ${Math.floor(s.uptime/60)} min · ${Math.round(s.heap/1024)} KB free`;
+$('slots').innerHTML=s.slots.map(x=>`<tr><td>${x.slot+1}</td><td>${e(x.name)}</td><td>${x.online?'online':x.claimed?'away (seat kept)':'free'}</td><td>${x.room}</td></tr>`).join('');
+$('br').innerHTML=s.browsers.map(b=>`<tr><td>${b.ws}${b.stalled?' (stalled)':''}</td><td>${b.ip}</td><td>${b.slot>=0?'Player '+(b.slot+1):'view only'}</td></tr>`).join('')||'<tr><td colspan=3>none</td></tr>'}
+catch(_){$('sum').textContent='Board not reachable.'}}
+async function act(w,q){if(!confirm(q))return;const r=await fetch('/admin/'+w,{method:'POST'});$('msg').textContent=r.ok?'Done.':'Failed: '+r.status;setTimeout(load,600)}
+load();setInterval(load,2000)</script></body></html>)HTML";
+void adminQueue(AsyncWebServerRequest* r, const char* what) {
+  Inbox m{}; m.kind = 3; snprintf(m.text, sizeof m.text, "%s", what);
+  if (xQueueSend(inbox, &m, pdMS_TO_TICKS(50)) != pdTRUE) { r->send(503, "application/json", "{\"ok\":false,\"msg\":\"busy\"}"); return; }
+  Serial.printf("http: admin %s from %s\n", what, r->client()->remoteIP().toString().c_str());
+  r->send(200, "application/json", "{\"ok\":true}");
+}
+void serveAdminStatus(AsyncWebServerRequest* r) {
+  static char copy[sizeof adminStatus];
+  portENTER_CRITICAL(&adminLock); memcpy(copy, adminStatus, sizeof copy); portEXIT_CRITICAL(&adminLock);
+  AsyncWebServerResponse* res = r->beginResponse(200, "application/json", copy);
+  res->addHeader("Cache-Control", "no-store"); r->send(res);
+}
+
 void dropClient(uint32_t client, const char* why) {
   bool known = false;
   for (auto& id : clients) if (id == client) { id = 0; known = true; }
@@ -925,6 +964,69 @@ int seatBrowser(uint32_t id, const char* tok) {
   return -1;
 }
 
+// ------------------------------------------------------------------ admin
+// /admin: see which browser holds which slot, and clear things up when a slept
+// phone's socket still looks connected and keeps its slot (new browsers then
+// land on Player 2 or view only). Anyone on the board's Wi-Fi can open it.
+// The page posts to /admin/kick or /admin/reset; the AsyncTCP task only queues
+// the action, and the loop runs it. /admin/status is a snapshot the loop
+// rebuilds once a second, so the web task never touches Sessions.
+const char* phaseName(const Session& g) {
+  switch (g.state.phase) {
+    case SoulDialProtocol::Client::Joining: return "joining";
+    case SoulDialProtocol::Client::Joined: return "joined";
+    case SoulDialProtocol::Client::Lost: return "lost";
+    default: return "idle";
+  }
+}
+void buildAdminStatus() {
+  char b[sizeof adminStatus], q[40]; size_t n = 0;
+  auto put = [&](const char* fmt, auto... a) { if (n < sizeof b) n += snprintf(b + n, sizeof b - n, fmt, a...); };
+  put("{\"uptime\":%lu,\"heap\":%u,\"stations\":%u,\"sockets\":%u,\"slots\":[", (unsigned long)(millis() / 1000),
+      (unsigned)ESP.getFreeHeap(), (unsigned)WiFi.softAPgetStationNum(), (unsigned)ws.count());
+  for (unsigned k = 0; k < MaxSlots; ++k) {
+    jstr(q, sizeof q, nameOf(k), 15);
+    put("%s{\"slot\":%u,\"name\":%s,\"claimed\":%s,\"online\":%s,\"ws\":%lu,\"room\":\"%s\"}", k ? "," : "", k, q,
+        tokenOf(k)[0] ? "true" : "false", slotOnline(k) ? "true" : "false", (unsigned long)slotClient[k], phaseName(*sessions[k]));
+  }
+  put("],\"browsers\":[");
+  bool first = true;
+  for (auto& c : clientInfo) {
+    if (!c.id) continue;
+    AsyncWebSocketClient* w = ws.client(c.id);
+    put("%s{\"ws\":%lu,\"ip\":\"%s\",\"slot\":%d,\"stalled\":%s}", first ? "" : ",", (unsigned long)c.id,
+        w ? w->remoteIP().toString().c_str() : "?", slotOfClient(c.id), c.fullSince ? "true" : "false");
+    first = false;
+  }
+  put("]}");
+  if (n >= sizeof b) snprintf(b, sizeof b, "{\"error\":\"status too long\"}");
+  portENTER_CRITICAL(&adminLock); memcpy(adminStatus, b, sizeof b); portEXIT_CRITICAL(&adminLock);
+}
+// Close every socket and forget them; the pages reconnect within a few seconds
+// and say hello again, so a phone with its token gets its own slot back.
+void adminDisconnectAll() {
+  ws.closeAll(1001, "SoulBridge admin: reconnecting");
+  memset(clients, 0, sizeof clients);
+  for (auto& c : clientInfo) c = ClientInfo{};
+  memset(slotClient, 0, sizeof slotClient);
+}
+// Forget every slot's browser token (and name): the next browsers to connect
+// take slots in the order they say hello. A slot in a room keeps its seat; the
+// browser that takes the slot plays it.
+void adminResetPlayers() {
+  for (unsigned k = 0; k < MaxSlots; ++k) {
+    tokenOf(k)[0] = 0; snprintf(nameOf(k), 16, "Player %u", k + 1);
+    if (!k) prefs.putString("name", playerName);
+    saveSlot(k); sessions[k]->labels(nameOf(k), deckOf(k));
+  }
+  adminDisconnectAll();
+}
+void runAdmin(const char* what) {
+  if (!strcmp(what, "kick")) { adminDisconnectAll(); logf("admin: disconnected all browsers"); }
+  else if (!strcmp(what, "reset")) { adminResetPlayers(); logf("admin: reset players and disconnected all browsers"); }
+  buildAdminStatus();
+}
+
 void handleInbox() {
   Inbox m;
   while (xQueueReceive(inbox, &m, 0) == pdTRUE) {
@@ -941,6 +1043,8 @@ void handleInbox() {
       sendRole(m.client); forcePush = true;  // role is settled by its hello
     } else if (m.kind == 1) {
       dropClient(m.client, "left");
+    } else if (m.kind == 3) {
+      runAdmin(m.text);
     } else {
       char tok[24] = ""; const bool hello = !strncmp(m.text, "hello", 5) && (m.text[5] == 0 || m.text[5] == ' ');
       const bool take = !strncmp(m.text, "takeover", 8) && (m.text[8] == 0 || m.text[8] == ' ');
@@ -1046,6 +1150,11 @@ void setup() {
   server.on("/connecttest.txt", HTTP_ANY, [](AsyncWebServerRequest* r) { text(r, "Microsoft Connect Test"); });  // Windows
   server.on("/ncsi.txt", HTTP_ANY, [](AsyncWebServerRequest* r) { text(r, "Microsoft NCSI"); });
   server.on("/success.txt", HTTP_ANY, [](AsyncWebServerRequest* r) { text(r, "success\n"); });  // Firefox
+  server.on("/admin", HTTP_GET, [](AsyncWebServerRequest* r) {
+    AsyncWebServerResponse* res = r->beginResponse(200, "text/html", AdminPage); res->addHeader("Cache-Control", "no-store"); r->send(res); });
+  server.on("/admin/status", HTTP_GET, serveAdminStatus);
+  server.on("/admin/kick", HTTP_POST, [](AsyncWebServerRequest* r) { adminQueue(r, "kick"); });
+  server.on("/admin/reset", HTTP_POST, [](AsyncWebServerRequest* r) { adminQueue(r, "reset"); });
   server.onNotFound(notFound);
   server.begin();
   if (MDNS.begin(HOST_NAME)) MDNS.addService("http", "tcp", 80); else Serial.println("mDNS failed");
@@ -1085,7 +1194,7 @@ void loop() {
   if (game->state.phase != lastPhase) { lastPhase = game->state.phase; logf("phase -> %s", modeName()); forcePush = true; }
   if (now - pushedAt >= 150) { pushedAt = now; pushState(); }
   if (now - saveAt >= 100) { saveAt = now; saveHost(now); }
-  if (now - cleanAt >= 1000) { cleanAt = now; ws.cleanupClients(MaxClients + 4); checkClients(now); tendNames(now); saveHostClock(now); watchHost(now); }
+  if (now - cleanAt >= 1000) { cleanAt = now; ws.cleanupClients(MaxClients + 4); checkClients(now); buildAdminStatus(); tendNames(now); saveHostClock(now); watchHost(now); }
   if (now - shownAt >= 5000) { shownAt = now; printStatus();
     for (unsigned k = 0; k < MaxSlots; ++k) { use(k); if (game->active()) saveResume(); } use(0); }
   delay(1);
