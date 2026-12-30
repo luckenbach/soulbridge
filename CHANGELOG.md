@@ -2,6 +2,18 @@
 
 All notable changes to SoulBridge. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- **Admin page** at `/admin`: which browser holds each player slot and which are connected, with
+  **Disconnect all browsers** (pages reconnect and keep their slots) and **Reset players** (slots go
+  to phones in the order they reconnect; a slot in a room keeps its seat).
+- **Seeed XIAO ESP32S3 (8 MB)** support: `xiao_s3` env.
+
+### Fixed
+- **One phone is one player.** A phone with tabs on both `soulbridge.local` and `192.168.4.1` (which
+  keep separate browser storage) became Player 1 and Player 2; its other tabs now share its slot.
+
 ## [0.1.2] - 2026-12-29
 
 ### Added
