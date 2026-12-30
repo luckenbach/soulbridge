@@ -86,10 +86,10 @@ index 134f7ec..e8713c6 100644
    }
    delay(1);
 diff --git a/src/OpenLifeCounterEspNow.h b/src/OpenLifeCounterEspNow.h
-index c2a99d5..85e0c6a 100644
+index c2a99d5..af3ee73 100644
 --- a/src/OpenLifeCounterEspNow.h
 +++ b/src/OpenLifeCounterEspNow.h
-@@ -11,28 +11,52 @@ namespace OpenLifeCounter {
+@@ -11,28 +11,55 @@ namespace OpenLifeCounter {
  // The callback only copies bounded frames. All parsing/state runs in poll().
  class EspNowRadio {
  public:
@@ -118,7 +118,11 @@ index c2a99d5..85e0c6a 100644
 -    if(!WiFi.mode(WIFI_STA))return false;
 +    if(!WiFi.mode(withAp?WIFI_AP_STA:WIFI_STA))return false;withAp_=withAp;
      WiFi.setAutoReconnect(false);WiFi.disconnect(false,false);
-     if(esp_wifi_set_ps(WIFI_PS_NONE)!=ESP_OK||esp_wifi_set_channel(channel,WIFI_SECOND_CHAN_NONE)!=ESP_OK)return false;
+-    if(esp_wifi_set_ps(WIFI_PS_NONE)!=ESP_OK||esp_wifi_set_channel(channel,WIFI_SECOND_CHAN_NONE)!=ESP_OK)return false;
++    // No power save for steady ESP-NOW timing; with Bluetooth also on, IDF refuses
++    // WIFI_PS_NONE (coexistence needs modem sleep), so fall back to the lightest mode.
++    if(esp_wifi_set_ps(WIFI_PS_NONE)!=ESP_OK&&esp_wifi_set_ps(WIFI_PS_MIN_MODEM)!=ESP_OK)return false;
++    if(esp_wifi_set_channel(channel,WIFI_SECOND_CHAN_NONE)!=ESP_OK)return false;
      if(esp_now_init()!=ESP_OK)return false;
 -    instance_=this;channel_=channel;esp_now_peer_info_t p{};
 +    instance_=this;channel_=channel;esp_wifi_get_mac(WIFI_IF_STA,ownMac_);esp_now_peer_info_t p{};
@@ -149,7 +153,7 @@ index c2a99d5..85e0c6a 100644
    }
    bool restore(Session& s,const SoulDialProtocol::ResumeTicket& t,uint32_t now){
      if(!SoulDialProtocol::validResume(t)||!setChannel(t.channel)||!s.restore(t,now))return false;
-@@ -41,47 +65,74 @@ public:
+@@ -41,47 +68,74 @@ public:
    bool ticket(const Session& s,SoulDialProtocol::ResumeTicket& t)const{
      if(!s.ticket(t))return false;t.channel=channel_;memcpy(t.mac,hostMac_,6);return SoulDialProtocol::validResume(t);}
    // Discover channels 1..11 only while idle. After joining/hosting stay fixed.
@@ -243,7 +247,7 @@ index c2a99d5..85e0c6a 100644
    void clearBindings(){for(auto& b:bindings_)b=Binding{};}
    bool checkBinding(uint32_t id,const uint8_t* mac)const{for(const auto& b:bindings_)if(b.id==id)return !memcmp(b.mac,mac,6);return true;}
    void bind(uint32_t id,const uint8_t* mac){for(auto& b:bindings_)if(b.id==id)return;for(auto& b:bindings_)if(!b.id){b.id=id;memcpy(b.mac,mac,6);return;}}
-@@ -89,7 +140,17 @@ private:
+@@ -89,7 +143,17 @@ private:
      if(!SoulDialProtocol::Client::validSeats(p.body[0])||f.channel<1||f.channel>11)return;
      unsigned slot=8;for(unsigned i=0;i<8;++i)if(lobbies[i].used&&lobbies[i].announcement.senderId==p.senderId&&lobbies[i].announcement.sessionKey==p.sessionKey){slot=i;break;}
      if(slot==8)for(unsigned i=0;i<8;++i)if(!lobbies[i].used||uint32_t(now-lobbies[i].seen)>=15000){slot=i;break;}

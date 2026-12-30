@@ -90,7 +90,7 @@ body.sheet-open #sheetBack{display:block}body.sheet-open #sheet{transform:none}
 </style>
 </head>
 <body>
-<header><span id="dot" class="dot"></span><h1>SoulBridge</h1><span id="ch" class="pill">ch –</span><span id="role" class="pill">…</span></header>
+<header><span id="dot" class="dot"></span><h1>SoulBridge</h1><span id="ch" class="pill">ch –</span><span id="role" class="pill">…</span><a id="printLink" class="pill hidden" href="/print">Print</a></header>
 <div id="link" class="hidden">Reconnecting…</div>
 <div id="banner"></div>
 <section id="viewer" class="hidden"><div>All four player slots on this board are taken, so you are watching.</div>
@@ -157,6 +157,8 @@ function token(){let t='';try{t=localStorage.getItem('sbToken')||''}catch(_){}
 const TOKEN=token();
 let lastMsg=0,timer=null,opened=0;
 function setLink(up){$('dot').classList.toggle('on',up);$('link').classList.toggle('hidden',up);if(!up){$('role').textContent='Connecting…';$('role').classList.remove('ctl')}}
+// Printer builds serve /print; show the link only there.
+fetch('/print/status',{cache:'no-store'}).then(r=>r.json()).then(j=>{if('state' in j)$('printLink').classList.remove('hidden')}).catch(()=>{});  // other builds answer with the page
 function connect(){
   clearTimeout(timer);timer=null;
   if(ws){ws.onclose=ws.onmessage=null;try{ws.close()}catch(_){}}
@@ -235,13 +237,13 @@ function renderRoom(){
     const free=x.o===FREE,open=!playing(x),out=isOut(x);
     const nm=open?'Open seat':seatName(i);
     const tags=(x.me?'<span class="tag me">'+(ctl?'you':'player')+'</span>':'')+(x.host?'<span class="tag">host'+(x.sh>1?' dial':'')+'</span>':(x.sh>1?'<span class="tag">shared dial</span>':''))+(free&&S.started?'<span class="tag">no device</span>':'')+(i===turnSeat?'<span class="tag t">turn</span>':'')+(out?'<span class="tag out">out</span>':'');
-    const canClaim=joined&&free&&S.sel<0&&S.claiming<0&&!S.started;
+    const canClaim=joined&&free&&S.sel<0&&S.claiming<0;  // also mid-game: a seat left without a device
     const mc=maxCmd(x);
     const badges=!S.started?'':'<div class="badges">'+(x.p>0?'<span class="tag psn">☠ '+x.p+'</span>':'')+(mc>0?'<span class="tag cmd">⚔ '+mc+'</span>':'')+(x.e>0?'<span class="tag">⚡ '+x.e+'</span>':'')+(x.pc===2?'<span class="tag">partner</span>':'')+MARKS.map(m=>opt(x,m[0])>0?'<span class="tag mark">'+m[2]+'</span>':'').join('')+'</div>';
     return '<div class="seat'+(i===turnSeat?' turn':'')+(out?' out':'')+'" data-seat="'+i+'">'+
       '<div class="tags">'+tags+'</div><div class="nm">'+esc(nm)+'</div><div class="sub">'+(free?'Seat '+(i+1):esc(x.d||'Seat '+(i+1)))+'</div>'+
       (open?(canClaim?'<button class="pri act" data-claim="'+i+'">Claim</button>':S.claiming===i?'<div class="sub" style="margin-top:auto">Claiming…</div>':''):
-        '<div class="life">'+(x.r||!S.started?x.l:'…')+'</div>'+badges)+'</div>'}).join('');
+        '<div class="life">'+(x.r||!S.started?x.l:'…')+'</div>'+badges+(canClaim?'<button class="pri act" data-claim="'+i+'">Claim</button>':S.claiming===i?'<div class="sub">Claiming…</div>':''))+'</div>'}).join('');
   $('tapHint').classList.toggle('hidden',!S.started);
   $('lifeBox').classList.toggle('hidden',!S.started||S.sel<0);
   document.querySelectorAll('[data-me]').forEach(b=>b.disabled=!canEdit());

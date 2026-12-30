@@ -50,6 +50,9 @@ which adds **Board Wi-Fi** settings and the nearby-name check (see the [changelo
 - **Your own network.** Player 1 can rename the board's Wi-Fi and change its password from the
   page. Two boards that start near each other pick different names (`SoulBridge-3F2A`), so phones
   don't mix them up.
+- **Receipt printing (experimental).** Boards built with `xiao_s3_printer` print images (tokens,
+  say) and text on a Bluetooth thermal receipt printer, even mid-game. See
+  [Printing](#printing-experimental).
 - **Shared Storm, Day/Night and game clock**, turn tracking, light and dark themes.
 - **Small and offline.** The whole UI is one page of about 10 KB gzipped, served by the board.
   Your phone keeps using cellular for the internet.
@@ -135,6 +138,23 @@ mix the two up. The page shows which name the board is using.
 1-11 for rooms. Joining a room on another channel moves the network there; your phone drops off
 briefly and normally rejoins on its own.
 
+### Printing (experimental)
+
+Built with the `xiao_s3_printer` env, the board also drives a Bluetooth LE receipt printer that
+takes ESC/POS on service `18F0` (tested with a Munbyn IMP001, 58 mm). Open
+`http://soulbridge.local/print`, or tap **Print** at the top of the page:
+
+- **Image:** pick a picture; your phone turns it into black and white dots and shows a preview.
+  Choose full width (48 mm) or half width and the brightness, then **Print image**. A token card
+  at full width is about 25 KB and goes to the printer in about a second.
+- **Text:** plain ASCII.
+
+The board finds the first printer it sees and remembers it (**Forget printer** looks again). It
+connects only while printing, so the room's radio is free the rest of the time; printing during a
+game with a Soul Dial showed no dropped frames. Wake the printer if it has dozed off. Bluetooth
+uses about 95 KB of the board's memory, which is why it is a separate build. Anyone on the
+board's Wi-Fi can print.
+
 ## Wi-Fi password and security
 
 Release images use the default WPA2 password **`paythe1!`**. Anyone who knows it and is in range
@@ -167,6 +187,7 @@ pio device monitor                            # serial console, 115200
 | `huzzah32` (default) | Adafruit HUZZAH32 Feather |
 | `xiao_s3_plus` | Seeed XIAO ESP32S3 Plus (board file in `boards/`) |
 | `xiao_s3` | Seeed XIAO ESP32S3, 8 MB (platform's `seeed_xiao_esp32s3` board file) |
+| `xiao_s3_printer` | `xiao_s3` plus Bluetooth receipt printing (experimental) |
 | `esp32c5` | Seeed XIAO ESP32-C5 (generic `esp32-c5-devkitc-1` board file) |
 
 `pio run -e <env> -t merged` writes a single image for offset `0x0` to

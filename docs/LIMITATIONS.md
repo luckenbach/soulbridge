@@ -42,6 +42,18 @@
 - Edits need the value synced first. Unsynced values show "…" and their buttons are disabled.
 - Scanning and moving channels drop the phone off the network briefly.
 - The XIAO ESP32S3 Plus build is compile-tested only.
+- **TODO: turn view after a joiner resume.** Seen 2026-12-30 on the XIAO ESP32S3 in a Dial-hosted
+  room: after the board restarted mid-game and resumed its seat, its turn view stayed on the
+  seat that was active at the resume while the Dial passed on (including passes the board sent
+  with "Pass for…"). It caught up only when the Dial broadcast a turn-domain change (type 17,
+  kind 4). The Dial also names the active seat in its turn-setting frames (kind 6, body 0), which
+  the library only reads for turn tracking on/off. Likely fix: when the host's frames name another
+  active seat for a few seconds, take the host's. Reproduce with `rxlog 1`: restart the board
+  mid-game, then pass once.
+- **Printer builds (`xiao_s3_printer`):** verified with a Munbyn IMP001 on the XIAO ESP32S3,
+  including two image prints during a live game with a Soul Dial (life changed on the Dial
+  mid-print) with no dropped or failed frames. Bluetooth costs about 95 KB of RAM. Other BLE
+  ESC/POS printers on service 18F0 should work; only the IMP001 is tested.
 - **Verified with a Soul Dial on the XIAO ESP32-C5:**
   - hosting a 4-seat room a Dial joined: life edits both ways, passing the turn, and
     resuming the room after a reflash
