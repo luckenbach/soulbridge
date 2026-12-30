@@ -1060,6 +1060,20 @@ void handleInbox() {
       if (hello) {
         bool bound = false;
         for (unsigned k = 0; k < MaxSlots && tok[0]; ++k) if (!strcmp(tok, tokenOf(k))) { slotClient[k] = m.client; bound = true; }  // seat is back
+        // The same phone's other tab can carry another token (soulbridge.local and
+        // 192.168.4.1 keep separate storage); every phone has its own IP on this
+        // network, so a socket from a seated phone's IP shares that seat.
+        if (!bound && tok[0]) if (AsyncWebSocketClient* w = ws.client(m.client)) {
+          const IPAddress ip = w->remoteIP();
+          for (auto& c : clientInfo) {
+            if (!c.id || c.id == m.client) continue;
+            AsyncWebSocketClient* o = ws.client(c.id); const int k = o && o->remoteIP() == ip ? slotOfClient(c.id) : -1;
+            if (k < 0) continue;
+            if (auto* me = infoOf(m.client)) memcpy(me->token, tokenOf(unsigned(k)), sizeof me->token);
+            logf("ws: client %lu shares slot %d with its phone's other tab", (unsigned long)m.client, k);
+            bound = true; break;
+          }
+        }
         if (!bound && tok[0]) seatBrowser(m.client, tok);
         else if (!bound && !controller) controller = m.client;  // an older page without a token
         const int k = slotOfClient(m.client);
@@ -1150,11 +1164,12 @@ void setup() {
   server.on("/connecttest.txt", HTTP_ANY, [](AsyncWebServerRequest* r) { text(r, "Microsoft Connect Test"); });  // Windows
   server.on("/ncsi.txt", HTTP_ANY, [](AsyncWebServerRequest* r) { text(r, "Microsoft NCSI"); });
   server.on("/success.txt", HTTP_ANY, [](AsyncWebServerRequest* r) { text(r, "success\n"); });  // Firefox
-  server.on("/admin", HTTP_GET, [](AsyncWebServerRequest* r) {
-    AsyncWebServerResponse* res = r->beginResponse(200, "text/html", AdminPage); res->addHeader("Cache-Control", "no-store"); r->send(res); });
+  // Before "/admin": the library also matches "/admin" for "/admin/...".
   server.on("/admin/status", HTTP_GET, serveAdminStatus);
   server.on("/admin/kick", HTTP_POST, [](AsyncWebServerRequest* r) { adminQueue(r, "kick"); });
   server.on("/admin/reset", HTTP_POST, [](AsyncWebServerRequest* r) { adminQueue(r, "reset"); });
+  server.on("/admin", HTTP_GET, [](AsyncWebServerRequest* r) {
+    AsyncWebServerResponse* res = r->beginResponse(200, "text/html", AdminPage); res->addHeader("Cache-Control", "no-store"); r->send(res); });
   server.onNotFound(notFound);
   server.begin();
   if (MDNS.begin(HOST_NAME)) MDNS.addService("http", "tcp", 80); else Serial.println("mDNS failed");
