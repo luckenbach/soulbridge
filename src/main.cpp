@@ -69,6 +69,11 @@ static const unsigned InboxSize = 32, InboxReserve = 6;
 static const unsigned MaxClients = 10;
 uint32_t clients[MaxClients] = {};   // connected ws ids, oldest first
 uint32_t slotClient[MaxSlots] = {};  // ws id acting as each slot's player; 0 = none
+// The phone (its IP on our Wi-Fi) last seen playing each slot, and when. After a
+// sleep a phone's tabs reconnect in any order; one without the slot's token still
+// finds its phone's slot here, even before the tab holding the token is back.
+IPAddress slotIp[MaxSlots]; uint32_t slotIpAt[MaxSlots] = {};
+const uint32_t SlotIpKeepMs = 10 * 60 * 1000;
 #define controller slotClient[0]
 struct ClientInfo { uint32_t id; char token[24]; uint32_t fullSince; } clientInfo[MaxClients] = {};
 ClientInfo* infoOf(uint32_t id) { for (auto& c : clientInfo) if (c.id == id) return &c; return nullptr; }
@@ -953,6 +958,28 @@ bool slotFree(unsigned k) {
   const bool joining = (jw.on && jw.slot == k) || (pending.action == DoJoin && pending.slot == k);
   return !slotOnline(k) && !sessions[k]->active() && sessions[k]->state.phase != SoulDialProtocol::Client::Lost && !joining;
 }
+// Remember which phone plays each slot (see slotIp); called each second and on hello.
+void notePhones(uint32_t now) {
+  for (auto& c : clientInfo) {
+    if (!c.id) continue;
+    const int k = slotOfClient(c.id);
+    if (k < 0) continue;
+    if (AsyncWebSocketClient* w = ws.client(c.id)) { slotIp[k] = w->remoteIP(); slotIpAt[k] = now ? now : 1; }
+  }
+}
+// The slot this phone plays: one of its other sockets holds it, or it played it
+// in the last SlotIpKeepMs. -1 if none.
+int phoneSlot(uint32_t client, const IPAddress& ip, uint32_t now) {
+  for (auto& c : clientInfo) {
+    if (!c.id || c.id == client) continue;
+    AsyncWebSocketClient* o = ws.client(c.id);
+    const int k = o && o->remoteIP() == ip ? slotOfClient(c.id) : -1;
+    if (k >= 0) return k;
+  }
+  for (unsigned k = 0; k < MaxSlots; ++k)
+    if (slotIpAt[k] && slotIp[k] == ip && tokenOf(k)[0] && now - slotIpAt[k] < SlotIpKeepMs) return int(k);
+  return -1;
+}
 // Every browser is its own player: give a new one the first free slot (with fresh labels).
 int seatBrowser(uint32_t id, const char* tok) {
   for (unsigned k = 0; k < MaxSlots; ++k) {
@@ -1016,7 +1043,7 @@ void adminDisconnectAll() {
 // browser that takes the slot plays it.
 void adminResetPlayers() {
   for (unsigned k = 0; k < MaxSlots; ++k) {
-    tokenOf(k)[0] = 0; snprintf(nameOf(k), 16, "Player %u", k + 1);
+    tokenOf(k)[0] = 0; slotIpAt[k] = 0; snprintf(nameOf(k), 16, "Player %u", k + 1);
     if (!k) prefs.putString("name", playerName);
     saveSlot(k); sessions[k]->labels(nameOf(k), deckOf(k));
   }
@@ -1065,18 +1092,16 @@ void handleInbox() {
         // 192.168.4.1 keep separate storage); every phone has its own IP on this
         // network, so a socket from a seated phone's IP shares that seat.
         if (!bound && tok[0]) if (AsyncWebSocketClient* w = ws.client(m.client)) {
-          const IPAddress ip = w->remoteIP();
-          for (auto& c : clientInfo) {
-            if (!c.id || c.id == m.client) continue;
-            AsyncWebSocketClient* o = ws.client(c.id); const int k = o && o->remoteIP() == ip ? slotOfClient(c.id) : -1;
-            if (k < 0) continue;
+          const int k = phoneSlot(m.client, w->remoteIP(), millis());
+          if (k >= 0) {
             if (auto* me = infoOf(m.client)) memcpy(me->token, tokenOf(unsigned(k)), sizeof me->token);
             logf("ws: client %lu shares slot %d with its phone's other tab", (unsigned long)m.client, k);
-            bound = true; break;
+            bound = true;
           }
         }
         if (!bound && tok[0]) seatBrowser(m.client, tok);
         else if (!bound && !controller) controller = m.client;  // an older page without a token
+        notePhones(millis());
         const int k = slotOfClient(m.client);
         logf("ws: client %lu is %s %d", (unsigned long)m.client, k >= 0 ? "player slot" : "view only", k);
         sendRoles(); forcePush = true; continue;
@@ -1216,7 +1241,7 @@ void loop() {
   if (game->state.phase != lastPhase) { lastPhase = game->state.phase; logf("phase -> %s", modeName()); forcePush = true; }
   if (now - pushedAt >= 150) { pushedAt = now; pushState(); }
   if (now - saveAt >= 100) { saveAt = now; saveHost(now); }
-  if (now - cleanAt >= 1000) { cleanAt = now; ws.cleanupClients(MaxClients + 4); checkClients(now); buildAdminStatus(); tendNames(now); saveHostClock(now); watchHost(now); }
+  if (now - cleanAt >= 1000) { cleanAt = now; ws.cleanupClients(MaxClients + 4); checkClients(now); notePhones(now); buildAdminStatus(); tendNames(now); saveHostClock(now); watchHost(now); }
   if (now - shownAt >= 5000) { shownAt = now; printStatus();
     for (unsigned k = 0; k < MaxSlots; ++k) { use(k); if (game->active()) saveResume(); } use(0); }
   delay(1);
