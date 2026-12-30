@@ -32,6 +32,8 @@ All notable changes to SoulBridge. Versions follow [Semantic Versioning](https:/
   pointer the network task can free); sockets are now looked up by id under the library's lock.
 - **Reset players** no longer strands a seat: extra player slots leave their room, so their seats
   can be claimed again.
+- On printer builds the header (with the **Print** link and "Player N on this board") no longer
+  runs off the side of a phone-width screen; the Print link wraps to a second line.
 
 ## [0.1.2] - 2026-12-29
 
