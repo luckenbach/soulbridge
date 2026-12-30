@@ -9,10 +9,19 @@ All notable changes to SoulBridge. Versions follow [Semantic Versioning](https:/
   **Disconnect all browsers** (pages reconnect and keep their slots) and **Reset players** (slots go
   to phones in the order they reconnect; a slot in a room keeps its seat).
 - **Seeed XIAO ESP32S3 (8 MB)** support: `xiao_s3` env.
+- **Bluetooth receipt printing** (experimental, `xiao_s3_printer` env): a `/print` page where a
+  phone picks an image (dithered on the phone, full or half width) or types text, and the board
+  prints it on a Bluetooth LE ESC/POS printer (tested with a Munbyn IMP001), also mid-game.
+- **Claim a free seat mid-game:** a seat left without a device offers **Claim** to a phone that has
+  no seat.
 
 ### Fixed
 - **One phone is one player.** A phone with tabs on both `soulbridge.local` and `192.168.4.1` (which
   keep separate browser storage) became Player 1 and Player 2; its other tabs now share its slot.
+  The board also remembers each slot's phone for 10 minutes, so a tab that reconnects first after
+  the phone sleeps no longer becomes a new player.
+- **Reset players** no longer strands a seat: extra player slots leave their room, so their seats
+  can be claimed again.
 
 ## [0.1.2] - 2026-12-29
 
