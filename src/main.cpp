@@ -1039,9 +1039,15 @@ void adminDisconnectAll() {
   memset(slotClient, 0, sizeof slotClient);
 }
 // Forget every slot's browser token (and name): the next browsers to connect
-// take slots in the order they say hello. A slot in a room keeps its seat; the
-// browser that takes the slot plays it.
+// take slots in the order they say hello. Slot 0 in a room keeps its seat; the
+// browser that takes it plays it. Extra slots (1-3) leave their room: a freed
+// slot in a room is never handed out again, so its seat would be stuck.
 void adminResetPlayers() {
+  for (unsigned k = 1; k < MaxSlots; ++k) {
+    use(k);
+    if (game->active()) { const Result r = execute("leave"); logf("slot %u: %s", k, r.msg); }
+  }
+  use(0);
   for (unsigned k = 0; k < MaxSlots; ++k) {
     tokenOf(k)[0] = 0; slotIpAt[k] = 0; snprintf(nameOf(k), 16, "Player %u", k + 1);
     if (!k) prefs.putString("name", playerName);
