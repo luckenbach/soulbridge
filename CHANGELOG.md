@@ -17,6 +17,7 @@ All notable changes to SoulBridge. Versions follow [Semantic Versioning](https:/
   card-shaped token; up to 9 copies in one job. A **Common tokens** list (the 56 most-made tokens,
   ranked by how many cards create them) fills everything in; their art loads from Scryfall on the
   phone, with the artist credited on the card.
+- **More on this board** links at the bottom of the main page: Admin, and Printer on printer builds.
 - **Claim a free seat mid-game:** a seat left without a device offers **Claim** to a phone that has
   no seat.
 

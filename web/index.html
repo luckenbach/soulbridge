@@ -87,6 +87,8 @@ body.sheet-open #sheetBack{display:block}body.sheet-open #sheet{transform:none}
 .ro .act,.ro button.act{display:none!important}
 .tag.mark{background:#f5c54233;color:#a77400}
 .hidden{display:none!important}
+.links{display:flex;flex-direction:column;gap:8px}a.btn{display:flex;flex-direction:column;gap:2px;padding:12px 14px;border-radius:12px;background:var(--card2);color:var(--fg);text-decoration:none}
+a.btn span{font-size:13px;color:var(--mut)}a.btn[hidden]{display:none}
 </style>
 </head>
 <body>
@@ -141,6 +143,11 @@ body.sheet-open #sheetBack{display:block}body.sheet-open #sheet{transform:none}
 <div class="row"><button class="pri" id="saveWifi">Save &amp; restart</button><button class="fit" id="resetWifi">Defaults</button></div>
 <div class="hint">Saving drops every phone; join the new network to come back. Only Player 1 can change this, outside a room. If two boards share a name, the later one adds the end of its address (like -3F2A).</div></section>
 
+<section id="more"><h2>More on this board</h2><div class="links">
+<a class="btn" id="printMore" href="/print" hidden><b>Printer</b><span>Tokens, images and text on a Bluetooth receipt printer</span></a>
+<a class="btn" href="/admin"><b>Admin</b><span>Who holds each player slot; disconnect or reset players</span></a>
+</div></section>
+
 <div id="sheetBack"></div>
 <div id="sheet" role="dialog" aria-modal="true"></div>
 <div id="toast"></div>
@@ -158,7 +165,7 @@ const TOKEN=token();
 let lastMsg=0,timer=null,opened=0;
 function setLink(up){$('dot').classList.toggle('on',up);$('link').classList.toggle('hidden',up);if(!up){$('role').textContent='Connecting…';$('role').classList.remove('ctl')}}
 // Printer builds serve /print; show the link only there.
-fetch('/print/status',{cache:'no-store'}).then(r=>r.json()).then(j=>{if('state' in j)$('printLink').classList.remove('hidden')}).catch(()=>{});  // other builds answer with the page
+fetch('/print/status',{cache:'no-store'}).then(r=>r.json()).then(j=>{if('state' in j){$('printLink').classList.remove('hidden');$('printMore').hidden=false}}).catch(()=>{});  // other builds answer with the page
 function connect(){
   clearTimeout(timer);timer=null;
   if(ws){ws.onclose=ws.onmessage=null;try{ws.close()}catch(_){}}

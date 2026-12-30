@@ -118,7 +118,7 @@ and can **Take over** Player 1. A phone keeps its slot across sleep and reload, 
 (`soulbridge.local` and `192.168.4.1` alike) share it. While the page is reconnecting it shows
 "Connecting…".
 
-**Admin page:** `http://soulbridge.local/admin` (or `192.168.4.1/admin`) shows which browser holds
+**Admin page:** `http://soulbridge.local/admin` (or `192.168.4.1/admin`, or **More on this board** at the bottom of the page) shows which browser holds
 each player slot and which are connected. **Disconnect all browsers** clears connections a slept
 phone left behind (pages reconnect and keep their slots); **Reset players** frees every slot, which
 then goes to phones in the order they reconnect. A slot in a room keeps its seat.
