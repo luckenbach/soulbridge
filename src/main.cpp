@@ -18,6 +18,7 @@
 #include <OpenLifeCounterEspNow.h>
 #include "ap_secret.h"   // generated at build time from $SOULBRIDGE_AP_PASS
 #include "web_index.h"   // generated: gzipped web/index.html
+#include "printer.h"     // Bluetooth receipt printer (SOULBRIDGE_PRINTER builds only)
 using namespace OpenLifeCounter;
 
 static const char* const DEFAULT_SSID = "SoulBridge";
@@ -1131,6 +1132,9 @@ void setup() {
   // Soul Dial and the soft AP live on 2.4 GHz channels 1-11; skipping 5 GHz keeps scans short (~2 s, not ~9).
   WiFi.setBandMode(WIFI_BAND_MODE_2G_ONLY);
 #endif
+#if SOULBRIDGE_PRINTER
+  printer::begin();  // Bluetooth before Wi-Fi: with both on, Wi-Fi must allow modem sleep
+#endif
   pickSsid(true);
   WiFi.mode(WIFI_AP_STA);
   if (!startAp(1)) Serial.println("softAP failed");
@@ -1170,6 +1174,9 @@ void setup() {
   server.on("/admin/reset", HTTP_POST, [](AsyncWebServerRequest* r) { adminQueue(r, "reset"); });
   server.on("/admin", HTTP_GET, [](AsyncWebServerRequest* r) {
     AsyncWebServerResponse* res = r->beginResponse(200, "text/html", AdminPage); res->addHeader("Cache-Control", "no-store"); r->send(res); });
+#if SOULBRIDGE_PRINTER
+  printer::addRoutes(server);
+#endif
   server.onNotFound(notFound);
   server.begin();
   if (MDNS.begin(HOST_NAME)) MDNS.addService("http", "tcp", 80); else Serial.println("mDNS failed");
