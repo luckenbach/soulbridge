@@ -90,7 +90,7 @@ body.sheet-open #sheetBack{display:block}body.sheet-open #sheet{transform:none}
 </style>
 </head>
 <body>
-<header><span id="dot" class="dot"></span><h1>SoulBridge</h1><span id="ch" class="pill">ch –</span><span id="role" class="pill">…</span></header>
+<header><span id="dot" class="dot"></span><h1>SoulBridge</h1><span id="ch" class="pill">ch –</span><span id="role" class="pill">…</span><a id="printLink" class="pill hidden" href="/print">Print</a></header>
 <div id="link" class="hidden">Reconnecting…</div>
 <div id="banner"></div>
 <section id="viewer" class="hidden"><div>All four player slots on this board are taken, so you are watching.</div>
@@ -157,6 +157,8 @@ function token(){let t='';try{t=localStorage.getItem('sbToken')||''}catch(_){}
 const TOKEN=token();
 let lastMsg=0,timer=null,opened=0;
 function setLink(up){$('dot').classList.toggle('on',up);$('link').classList.toggle('hidden',up);if(!up){$('role').textContent='Connecting…';$('role').classList.remove('ctl')}}
+// Printer builds serve /print; show the link only there.
+fetch('/print/status',{cache:'no-store'}).then(r=>r.json()).then(j=>{if('state' in j)$('printLink').classList.remove('hidden')}).catch(()=>{});  // other builds answer with the page
 function connect(){
   clearTimeout(timer);timer=null;
   if(ws){ws.onclose=ws.onmessage=null;try{ws.close()}catch(_){}}
