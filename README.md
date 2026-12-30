@@ -14,8 +14,9 @@ Host a game your friends' Dials join, or join a Dial's game, with no app to inst
 > endorsed or supported by the maker of Soul Dial. "Soul Dial" is used only to
 > describe compatibility.
 
-**Status:** the latest release is [0.1.2](https://github.com/luckenbach/soulbridge/releases/tag/v0.1.2),
-which adds **Board Wi-Fi** settings and the nearby-name check (see the [changelog](CHANGELOG.md)).
+**Status:** the latest release is [0.2.0](https://github.com/luckenbach/soulbridge/releases/tag/v0.2.0),
+which adds **token and receipt printing** (experimental), an admin page and the Seeed XIAO ESP32S3
+(see the [changelog](CHANGELOG.md)).
 
 ## Contents
 
@@ -95,7 +96,7 @@ Phones: any modern iOS or Android browser. Tested with Soul Dial firmware 674f32
 2. **Flash it** at offset `0x0`:
    ```sh
    pip install -U esptool      # 5.7 or newer; the ESP32-C5 needs it
-   esptool write-flash 0x0 soulbridge-v0.1.2-huzzah32.bin
+   esptool write-flash 0x0 soulbridge-v0.2.0-huzzah32.bin
    ```
    esptool finds the port and chip by itself. If it can't connect, hold **BOOT** while you plug
    the board in, then let go. Unplug and replug it afterwards without holding BOOT.

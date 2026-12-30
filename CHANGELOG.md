@@ -4,6 +4,8 @@ All notable changes to SoulBridge. Versions follow [Semantic Versioning](https:/
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-30
+
 ### Added
 - **Admin page** at `/admin`: which browser holds each player slot and which are connected, with
   **Disconnect all browsers** (pages reconnect and keep their slots) and **Reset players** (slots go
@@ -94,6 +96,7 @@ First public release, with prebuilt images for three boards.
 First tagged build: host and join Soul Dial rooms (firmware 674f32b9) from a phone, several players
 per board, any-seat edits, "Pass for…", the full counter sheet, and host resume after a reboot.
 
+[0.2.0]: https://github.com/luckenbach/soulbridge/releases/tag/v0.2.0
 [0.1.2]: https://github.com/luckenbach/soulbridge/releases/tag/v0.1.2
 [0.1.1]: https://github.com/luckenbach/soulbridge/releases/tag/v0.1.1
 [0.1.0]: https://github.com/luckenbach/soulbridge/releases/tag/v0.1.0
