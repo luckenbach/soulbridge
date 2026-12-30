@@ -250,7 +250,10 @@ canvas{display:block;width:100%;max-width:384px;image-rendering:pixelated;backgr
 <div><label>Brightness</label><input type="range" id="g" min="0.6" max="2.6" step="0.1" value="1.5"></div></div>
 <canvas id="c" width="384" height="1"></canvas><button class="d" id="pi" disabled>Print image</button></section>
 <section><h3>Text</h3><textarea id="t" placeholder="Text to print (plain ASCII)"></textarea><button class="d" id="pt">Print text</button></section>
-<button id="fg">Forget printer</button><p><a href="/">Back to SoulBridge</a></p><script>
+<button id="fg">Forget printer</button><p><a href="/">Back to SoulBridge</a></p>
+<p style="font-size:12px">Card art found through Scryfall is fetched by your phone and stays there. SoulBridge is unofficial Fan Content
+permitted under the Fan Content Policy, not approved or endorsed by Wizards. Portions of the materials used are property of Wizards
+of the Coast. ©Wizards of the Coast LLC.</p><script>
 const $=id=>document.getElementById(id),W=384;let img=null,bits=null,h=0,art=null;
 // Grayscale, stretch contrast, lift mid-tones (gamma), then Atkinson dither a
 // region in place: it keeps solids solid and mid-tones open, which suits thermal paper.
@@ -281,10 +284,12 @@ x.save();x.beginPath();x.rect(16,AY,352,AH);x.clip();x.drawImage(art,16+(352-w)/
 x.strokeStyle='#000';x.fillStyle='#000';x.lineWidth=6;box(x,3,3,W-6,H-6,18);x.lineWidth=3;
 box(x,12,14,W-24,46,10,1);box(x,16,AY,352,AH,4);box(x,12,312,W-24,40,10,1);box(x,16,360,352,148,4);
 const cols=[...$('tco').querySelectorAll('input:checked')].map(i=>i.value);let cx=W-30;x.fillStyle='#000';
-for(const k of cols.reverse()){x.beginPath();x.arc(cx,37,13,0,7);x.stroke();x.font='bold 15px system-ui,sans-serif';x.textAlign='center';x.fillText(k,cx,42);cx-=30}
+for(const k of cols.reverse()){x.beginPath();x.arc(cx,37,16,0,7);x.stroke();x.font='bold 21px system-ui,sans-serif';x.textAlign='center';x.fillText(k,cx,44);cx-=36}
 x.textAlign='left';fit(x,$('tn').value||'Token',cx-12,26,'bold');x.fillText($('tn').value||'Token',24,46);
 fit(x,$('tty').value,W-48,19,'bold');x.fillText($('tty').value,24,339);
-const ab=$('tab').value.trim();if(ab){let px=22,ls;do{x.font=`${px}px system-ui,sans-serif`;ls=wrap(x,ab,322);px--}while(ls.length*px*1.25>128&&px>11);
+// Short abilities (a keyword or two) print big and bold; longer text shrinks to fit the box.
+const ab=$('tab').value.trim();if(ab){const big=ab.length<=28&&!ab.includes('\n'),wt=big?'bold ':'';let px=big?32:22,ls;
+do{x.font=`${wt}${px}px system-ui,sans-serif`;ls=wrap(x,ab,322);px--}while((ls.length*px*1.25>128||(big&&ls.length>2))&&px>11);
 const lh=(px+1)*1.25,y0=ls.length===1?440:378+lh*.8;x.textAlign=ls.length===1?'center':'left';
 ls.forEach((l,i)=>x.fillText(l,ls.length===1?W/2:30,y0+i*lh));x.textAlign='left'}
 const pt=$('tpt').value.trim();if(pt){x.lineWidth=3;box(x,276,486,92,38,10,1);x.font='bold 26px system-ui,sans-serif';x.textAlign='center';x.fillStyle='#000';x.fillText(pt,322,514);x.textAlign='left'}

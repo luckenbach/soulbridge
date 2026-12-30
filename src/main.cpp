@@ -126,6 +126,10 @@ struct Seen { bool used = false; uint16_t code = 0; uint32_t sender = 0; uint8_t
 static const uint32_t SeenKeepMs = 90000;
 // A join waits for a fresh beacon on the room's channel, then joins pinned to it.
 struct JoinWait { bool on = false, moved = false; uint16_t code = 0; uint32_t sender = 0, since = 0, until = 0; unsigned slot = 0; } jw;
+// Intentional (reviewed for Gitea #9): 4 KB per slot. The worst-case state is
+// about 2.6 KB (4 seats, long escaped labels, every counter, 8 rooms), so a
+// "right-sized" 2 KB buffer would overflow. If RAM is ever tight, keep a
+// 32-bit hash per slot instead of the copy; don't shrink the buffer.
 char lastState[MaxSlots][4096];
 char note[96] = "";  // last notable event, shown in the UI
 
@@ -137,6 +141,10 @@ void logf(const char* fmt, ...) {
 void setNote(const char* s) { snprintf(note, sizeof note, "%s", s); logf("note: %s", note); }
 
 // JSON string escape for short ASCII labels.
+// Intentional (reviewed for Gitea #12): bytes >= 128 are dropped, never escaped.
+// Dropping every one means a UTF-8 sequence can't be cut in half, so the JSON
+// stays valid; labels are ASCII by contract (cleanLabel/wifiLabel clean input,
+// the Dial's font is ASCII). Don't add \u escapes here without changing both.
 size_t jstr(char* out, size_t cap, const char* s, size_t max = 32) {
   size_t n = 0; if (cap < 3) return 0; out[n++] = '"';
   for (size_t i = 0; s && s[i] && i < max && n + 3 < cap; ++i) {
@@ -310,6 +318,10 @@ void saveHost(uint32_t now) {
   const uint32_t key = h->hostChangeKey();
   if (key != hostSeenKey) { hostSeenKey = key; hostChangedAt = now; }
   const bool changed = key != hostKey;
+  // Intentional (reviewed for Gitea #11): the ~2 KB image is written at most every
+  // 2 s while edits happen (after 300 ms of quiet), plus a 60 s refresh. NVS has
+  // 20 KB here for ~4 KB of data; an edit lost to a crash between saves comes
+  // back from the Dials' own reports on restore. Don't write on every edit.
   if (!(changed && (now - hostChangedAt >= 300 || now - hostSavedAt >= 2000)) && !(now - hostSavedAt >= 60000)) return;
   if (!h->hostImage(hostImg, now)) return;
   prefs.putBytes("host", &hostImg, sizeof hostImg); hostKey = key; hostSavedAt = now;
@@ -468,6 +480,9 @@ void printCpu() {
   for (unsigned i = 0; i < n; ++i) prev[i] = {now[i].xTaskNumber, now[i].ulRunTimeCounter};
   prevCount = n;
 }
+// Intentional (reviewed for Gitea #16): the "SerialCounter:" line lists the
+// original SerialCounter-compatible commands (docs/DEVELOPMENT.md); it is not a
+// leftover name. The "Bridge:" line lists SoulBridge's own.
 void help() {
   Serial.println("SerialCounter: l=list rooms; h HEXCODE SEATS=create; j INDEX=join; J INDEX CH=join forcing channel; c SEAT=claim; s=start; "
                  "+/-=own life; L SEAT DELTA=edit any seat life; p=pass; q=leave; t=turn tracking; e/x/m/o=energy/exp/white mana/poison up; k=partner");
@@ -874,7 +889,8 @@ void servePage(AsyncWebServerRequest* r) {
 // No captive portal: the OS connectivity checks are answered "online", so
 // phones treat SoulBridge as a normal network and the page runs in the real
 // browser (the captive mini-browser is killed when the phone sleeps).
-// These run in the AsyncTCP task: Serial only (no Session access).
+// These run in the AsyncTCP task: Serial only (no Session access). Intentional
+// (reviewed for Gitea #16): one log line per page load or OS probe, not per loop.
 void probeLog(AsyncWebServerRequest* r, const char* what) { Serial.printf("http: %s%s -> %s\n", r->host().c_str(), r->url().c_str(), what); }
 void appleOnline(AsyncWebServerRequest* r) {
   probeLog(r, "online (apple)");
@@ -1227,6 +1243,10 @@ void setup() {
   help();
 }
 
+// Intentional (reviewed for Gitea #15): no loop watchdog yet. A false trip
+// reboots the board mid-game; the slowest blocking call is the Wi-Fi rename
+// scan (pickSsid, ~2 s). enableLoopWDT() is the one-liner once a hardware
+// soak test shows no false trips.
 void loop() {
   if (!game) { if (radioFailedAt && millis() - radioFailedAt >= 30000) ESP.restart(); delay(10); return; }
   const uint32_t now = vnow();
