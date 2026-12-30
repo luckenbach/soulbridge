@@ -58,7 +58,7 @@ char* deckOf(unsigned k) { return k ? slotDeck[k] : deckName; }
 bool coupleCommander = true;  // commander damage also lowers life (Soul Dial default)
 
 // ---------------------------------------------------------------- web inbox
-struct Inbox { uint32_t client; uint8_t kind; char text[128]; };  // kind 0 connect, 1 disconnect, 2 text, 3 admin
+struct Inbox { uint32_t client, ip; uint8_t kind; char text[128]; };  // kind 0 connect (ip: its address), 1 disconnect, 2 text, 3 admin
 QueueHandle_t inbox;
 // Commands are refused with "busy" once only InboxReserve slots are left, so
 // connect/disconnect events always fit (a lost disconnect could leave a dead
@@ -75,7 +75,9 @@ uint32_t slotClient[MaxSlots] = {};  // ws id acting as each slot's player; 0 = 
 IPAddress slotIp[MaxSlots]; uint32_t slotIpAt[MaxSlots] = {};
 const uint32_t SlotIpKeepMs = 10 * 60 * 1000;
 #define controller slotClient[0]
-struct ClientInfo { uint32_t id; char token[24]; uint32_t fullSince; } clientInfo[MaxClients] = {};
+// The loop never holds an AsyncWebSocketClient*: the AsyncTCP task deletes a client
+// when it disconnects. It uses the id-based ws calls (locked) and the IP kept here.
+struct ClientInfo { uint32_t id; char token[24]; uint32_t fullSince, ip; } clientInfo[MaxClients] = {};
 ClientInfo* infoOf(uint32_t id) { for (auto& c : clientInfo) if (c.id == id) return &c; return nullptr; }
 char* tokenOf(unsigned k);
 // A browser's other tabs (same token) share its seat, so opening the page twice never demotes one to a viewer.
@@ -852,7 +854,7 @@ void onWs(AsyncWebSocket* server, AsyncWebSocketClient* c, AwsEventType type, vo
       c->text("{\"t\":\"full\",\"msg\":\"Too many browsers are connected to SoulBridge. Close one, then reload.\"}");
       c->close(); return;
     }
-    m.kind = 0;
+    m.kind = 0; m.ip = uint32_t(c->remoteIP());
   } else if (type == WS_EVT_DISCONNECT) m.kind = 1;
   else if (type == WS_EVT_DATA) {
     auto* info = static_cast<AwsFrameInfo*>(arg);
@@ -945,11 +947,10 @@ void dropClient(uint32_t client, const char* why) {
 void checkClients(uint32_t now) {
   for (auto& c : clientInfo) {
     if (!c.id) continue;
-    AsyncWebSocketClient* w = ws.client(c.id);
-    if (!w || w->status() != WS_CONNECTED) { dropClient(c.id, "gone"); continue; }
-    if (!w->queueIsFull()) { c.fullSince = 0; continue; }
+    if (!ws.hasClient(c.id)) { dropClient(c.id, "gone"); continue; }
+    if (ws.availableForWrite(c.id)) { c.fullSince = 0; continue; }
     if (!c.fullSince) c.fullSince = now ? now : 1;
-    else if (now - c.fullSince >= 10000) { logf("ws: client %lu stalled; closing it", (unsigned long)c.id); w->close(); dropClient(c.id, "closed"); }
+    else if (now - c.fullSince >= 10000) { logf("ws: client %lu stalled; closing it", (unsigned long)c.id); ws.close(c.id); dropClient(c.id, "closed"); }
   }
 }
 
@@ -966,7 +967,7 @@ void notePhones(uint32_t now) {
     if (!c.id) continue;
     const int k = slotOfClient(c.id);
     if (k < 0) continue;
-    if (AsyncWebSocketClient* w = ws.client(c.id)) { slotIp[k] = w->remoteIP(); slotIpAt[k] = now ? now : 1; }
+    if (c.ip) { slotIp[k] = IPAddress(c.ip); slotIpAt[k] = now ? now : 1; }
   }
 }
 // The slot this phone plays: one of its other sockets holds it, or it played it
@@ -974,8 +975,7 @@ void notePhones(uint32_t now) {
 int phoneSlot(uint32_t client, const IPAddress& ip, uint32_t now) {
   for (auto& c : clientInfo) {
     if (!c.id || c.id == client) continue;
-    AsyncWebSocketClient* o = ws.client(c.id);
-    const int k = o && o->remoteIP() == ip ? slotOfClient(c.id) : -1;
+    const int k = c.ip && IPAddress(c.ip) == ip && ws.hasClient(c.id) ? slotOfClient(c.id) : -1;
     if (k >= 0) return k;
   }
   for (unsigned k = 0; k < MaxSlots; ++k)
@@ -1023,9 +1023,8 @@ void buildAdminStatus() {
   bool first = true;
   for (auto& c : clientInfo) {
     if (!c.id) continue;
-    AsyncWebSocketClient* w = ws.client(c.id);
     put("%s{\"ws\":%lu,\"ip\":\"%s\",\"slot\":%d,\"stalled\":%s}", first ? "" : ",", (unsigned long)c.id,
-        w ? w->remoteIP().toString().c_str() : "?", slotOfClient(c.id), c.fullSince ? "true" : "false");
+        c.ip ? IPAddress(c.ip).toString().c_str() : "?", slotOfClient(c.id), c.fullSince ? "true" : "false");
     first = false;
   }
   put("]}");
@@ -1069,9 +1068,9 @@ void handleInbox() {
     if (m.kind == 0) {
       bool placed = false;
       for (auto& id : clients) if (!id) { id = m.client; placed = true; break; }
-      for (auto& c : clientInfo) if (!c.id) { c = ClientInfo{}; c.id = m.client; break; }
+      for (auto& c : clientInfo) if (!c.id) { c = ClientInfo{}; c.id = m.client; c.ip = m.ip; break; }
       if (!placed) {  // the table is full of sockets not yet seen gone: refuse rather than starve
-        if (AsyncWebSocketClient* w = ws.client(m.client)) { w->text("{\"t\":\"full\",\"msg\":\"SoulBridge is busy. Reload in a moment.\"}"); w->close(); }
+        ws.text(m.client, "{\"t\":\"full\",\"msg\":\"SoulBridge is busy. Reload in a moment.\"}"); ws.close(m.client);
         if (auto* c = infoOf(m.client)) *c = ClientInfo{};
         continue;
       }
@@ -1099,10 +1098,10 @@ void handleInbox() {
         // The same phone's other tab can carry another token (soulbridge.local and
         // 192.168.4.1 keep separate storage); every phone has its own IP on this
         // network, so a socket from a seated phone's IP shares that seat.
-        if (!bound && tok[0]) if (AsyncWebSocketClient* w = ws.client(m.client)) {
-          const int k = phoneSlot(m.client, w->remoteIP(), millis());
+        if (ClientInfo* me = infoOf(m.client)) if (!bound && tok[0] && me->ip && ws.hasClient(m.client)) {
+          const int k = phoneSlot(m.client, IPAddress(me->ip), millis());
           if (k >= 0) {
-            if (auto* me = infoOf(m.client)) memcpy(me->token, tokenOf(unsigned(k)), sizeof me->token);
+            memcpy(me->token, tokenOf(unsigned(k)), sizeof me->token);
             logf("ws: client %lu shares slot %d with its phone's other tab", (unsigned long)m.client, k);
             bound = true;
           }
