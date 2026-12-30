@@ -235,13 +235,13 @@ function renderRoom(){
     const free=x.o===FREE,open=!playing(x),out=isOut(x);
     const nm=open?'Open seat':seatName(i);
     const tags=(x.me?'<span class="tag me">'+(ctl?'you':'player')+'</span>':'')+(x.host?'<span class="tag">host'+(x.sh>1?' dial':'')+'</span>':(x.sh>1?'<span class="tag">shared dial</span>':''))+(free&&S.started?'<span class="tag">no device</span>':'')+(i===turnSeat?'<span class="tag t">turn</span>':'')+(out?'<span class="tag out">out</span>':'');
-    const canClaim=joined&&free&&S.sel<0&&S.claiming<0&&!S.started;
+    const canClaim=joined&&free&&S.sel<0&&S.claiming<0;  // also mid-game: a seat left without a device
     const mc=maxCmd(x);
     const badges=!S.started?'':'<div class="badges">'+(x.p>0?'<span class="tag psn">☠ '+x.p+'</span>':'')+(mc>0?'<span class="tag cmd">⚔ '+mc+'</span>':'')+(x.e>0?'<span class="tag">⚡ '+x.e+'</span>':'')+(x.pc===2?'<span class="tag">partner</span>':'')+MARKS.map(m=>opt(x,m[0])>0?'<span class="tag mark">'+m[2]+'</span>':'').join('')+'</div>';
     return '<div class="seat'+(i===turnSeat?' turn':'')+(out?' out':'')+'" data-seat="'+i+'">'+
       '<div class="tags">'+tags+'</div><div class="nm">'+esc(nm)+'</div><div class="sub">'+(free?'Seat '+(i+1):esc(x.d||'Seat '+(i+1)))+'</div>'+
       (open?(canClaim?'<button class="pri act" data-claim="'+i+'">Claim</button>':S.claiming===i?'<div class="sub" style="margin-top:auto">Claiming…</div>':''):
-        '<div class="life">'+(x.r||!S.started?x.l:'…')+'</div>'+badges)+'</div>'}).join('');
+        '<div class="life">'+(x.r||!S.started?x.l:'…')+'</div>'+badges+(canClaim?'<button class="pri act" data-claim="'+i+'">Claim</button>':S.claiming===i?'<div class="sub">Claiming…</div>':''))+'</div>'}).join('');
   $('tapHint').classList.toggle('hidden',!S.started);
   $('lifeBox').classList.toggle('hidden',!S.started||S.sel<0);
   document.querySelectorAll('[data-me]').forEach(b=>b.disabled=!canEdit());
