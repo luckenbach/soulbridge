@@ -70,6 +70,7 @@ desk mock; all names are made up.
 | **Adafruit HUZZAH32 – ESP32 Feather** (ESP32, 4 MB flash, CP2104 USB-serial) | Tested with a Soul Dial | `soulbridge-v*-huzzah32.bin` |
 | **Seeed Studio XIAO ESP32-C5** (ESP32-C5, 8 MB flash, native USB) | Tested with a Soul Dial | `soulbridge-v*-esp32c5.bin` |
 | **Seeed Studio XIAO ESP32S3 Plus** (ESP32-S3, 16 MB flash, native USB) | Builds, not yet tested on hardware | `soulbridge-v*-xiao_s3_plus.bin` |
+| **Seeed Studio XIAO ESP32S3** (ESP32-S3, 8 MB flash, native USB) | Tested on hardware with phones (no Soul Dial yet) | build `xiao_s3` from source |
 
 Boards with an external antenna connector (both XIAOs) need the antenna fitted before you power
 them, or the range is poor. Other ESP32, ESP32-S3 and ESP32-C5 boards should work with a matching
@@ -110,8 +111,14 @@ Each release also lists SHA-256 checksums for its images.
 Every phone that opens the page is its own player ("Player 1 on this board", "Player 2 …"), up
 to four per board. Any of them can join a room; the board has one radio, so once one phone is in a
 room the others join that same room. Player 1 is the one who can host. A fifth browser watches,
-and can **Take over** Player 1. A phone keeps its slot across sleep and reload. While the page is
-reconnecting it shows "Connecting…".
+and can **Take over** Player 1. A phone keeps its slot across sleep and reload, and its other tabs
+(`soulbridge.local` and `192.168.4.1` alike) share it. While the page is reconnecting it shows
+"Connecting…".
+
+**Admin page:** `http://soulbridge.local/admin` (or `192.168.4.1/admin`) shows which browser holds
+each player slot and which are connected. **Disconnect all browsers** clears connections a slept
+phone left behind (pages reconnect and keep their slots); **Reset players** frees every slot, which
+then goes to phones in the order they reconnect. A slot in a room keeps its seat.
 
 **Board Wi-Fi** (Player 1, outside a room) changes the network's name and password. Saving
 restarts the network, so every phone drops off and has to join the new one. A phone may keep
@@ -132,7 +139,7 @@ briefly and normally rejoins on its own.
 
 Release images use the default WPA2 password **`paythe1!`**. Anyone who knows it and is in range
 can join the network, play from a free player slot, or take over Player 1, so treat it as a
-convenience, not as security. There is no admin interface, no internet uplink, and the page is
+convenience, not as security. Anyone on the network can also open the admin page and reset players. There is no internet uplink, and the page is
 plain HTTP on the board's own network.
 
 To use your own password, set it under **Board Wi-Fi** on the page, or build from source with
@@ -159,6 +166,7 @@ pio device monitor                            # serial console, 115200
 | --- | --- |
 | `huzzah32` (default) | Adafruit HUZZAH32 Feather |
 | `xiao_s3_plus` | Seeed XIAO ESP32S3 Plus (board file in `boards/`) |
+| `xiao_s3` | Seeed XIAO ESP32S3, 8 MB (platform's `seeed_xiao_esp32s3` board file) |
 | `esp32c5` | Seeed XIAO ESP32-C5 (generic `esp32-c5-devkitc-1` board file) |
 
 `pio run -e <env> -t merged` writes a single image for offset `0x0` to
