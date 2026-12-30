@@ -284,21 +284,25 @@ function wrap(x,t,w){const out=[];for(const para of t.split('\n')){let l='';for(
 if(x.measureText(tr).width>w&&l){out.push(l);l=word}else l=tr}out.push(l)}return out}
 function fit(x,t,w,px,wt){let s=px;do{x.font=`${wt} ${s}px system-ui,sans-serif`;s--}while(x.measureText(t).width>w&&s>10)}
 function box(x,X,Y,w,hh,r,fill){x.beginPath();x.roundRect(X,Y,w,hh,r);if(fill){x.fillStyle='#fff';x.fill()}x.stroke()}
-function card(){const c=$('tc'),x=c.getContext('2d'),H=c.height;x.fillStyle='#fff';x.fillRect(0,0,W,H);
-const AY=68,AH=236;if(art){const s=Math.max(352/art.width,AH/art.height),w=art.width*s,hh=art.height*s;
+// Art fills its box; tall art (most tokens since 2019 use a full-art frame,
+// ~0.95:1) grows the box up to its full height and the card gets longer, rather
+// than showing a cropped middle slice. Everything below the art moves down by D.
+function card(){const c=$('tc'),x=c.getContext('2d'),AY=68,AH=art?Math.round(Math.min(370,Math.max(236,352*art.height/art.width))):236,D=AH-236;
+if(c.height!==537+D)c.height=537+D;const H=c.height;x.fillStyle='#fff';x.fillRect(0,0,W,H);
+if(art){const s=Math.max(352/art.width,AH/art.height),w=art.width*s,hh=art.height*s;
 x.save();x.beginPath();x.rect(16,AY,352,AH);x.clip();x.drawImage(art,16+(352-w)/2,AY+(AH-hh)/2,w,hh);x.restore();dither(x,16,AY,352,AH,artGamma)}
 x.strokeStyle='#000';x.fillStyle='#000';x.lineWidth=6;box(x,3,3,W-6,H-6,18);x.lineWidth=3;
-box(x,12,14,W-24,46,10,1);box(x,16,AY,352,AH,4);box(x,12,312,W-24,40,10,1);box(x,16,360,352,148,4);
+box(x,12,14,W-24,46,10,1);box(x,16,AY,352,AH,4);box(x,12,312+D,W-24,40,10,1);box(x,16,360+D,352,148,4);
 const cols=[...$('tco').querySelectorAll('input:checked')].map(i=>i.value);let cx=W-36;x.fillStyle='#000';
 for(const k of cols.reverse()){x.beginPath();x.arc(cx,37,16,0,7);x.stroke();x.font='bold 21px system-ui,sans-serif';x.textAlign='center';x.fillText(k,cx,44);cx-=36}
 x.textAlign='left';fit(x,$('tn').value||'Token',cx-12,26,'bold');x.fillText($('tn').value||'Token',24,46);
-fit(x,$('tty').value,W-48,19,'bold');x.fillText($('tty').value,24,339);
+fit(x,$('tty').value,W-48,19,'bold');x.fillText($('tty').value,24,339+D);
 // Short abilities (a keyword or two) print big and bold; longer text shrinks to fit the box.
 const ab=$('tab').value.trim();if(ab){const big=ab.length<=28&&!ab.includes('\n'),wt=big?'bold ':'';let px=big?32:22,ls;
 do{x.font=`${wt}${px}px system-ui,sans-serif`;ls=wrap(x,ab,322);px--}while((ls.length*px*1.25>128||(big&&ls.length>2))&&px>11);
-const lh=(px+1)*1.25,y0=ls.length===1?440:378+lh*.8;x.textAlign=ls.length===1?'center':'left';
+const lh=(px+1)*1.25,y0=(ls.length===1?440:378+lh*.8)+D;x.textAlign=ls.length===1?'center':'left';
 ls.forEach((l,i)=>x.fillText(l,ls.length===1?W/2:30,y0+i*lh));x.textAlign='left'}
-const pt=$('tpt').value.trim();if(pt){x.lineWidth=3;box(x,276,486,92,38,10,1);x.font='bold 26px system-ui,sans-serif';x.textAlign='center';x.fillStyle='#000';x.fillText(pt,322,514);x.textAlign='left'}
+const pt=$('tpt').value.trim();if(pt){x.lineWidth=3;box(x,276,486+D,92,38,10,1);x.font='bold 26px system-ui,sans-serif';x.textAlign='center';x.fillStyle='#000';x.fillText(pt,322,514+D);x.textAlign='left'}
 const ft=art&&artBy?'Art: '+artBy+' · © Wizards of the Coast':'SoulBridge token';fit(x,ft,246,11,'');x.fillText(ft,22,H-15)}
 for(const id of['tn','tty','tab','tpt'])$(id).oninput=card;$('tco').onchange=card;
 function loadArt(u,g,by){const a=new Image();a.crossOrigin='anonymous';
