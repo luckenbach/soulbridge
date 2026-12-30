@@ -768,7 +768,9 @@ static const uint8_t OptionalSeat[] = {Treasure, Radiation, Food, CommanderTax, 
 size_t buildState(char* out, size_t cap) {
   const auto& s = game->state; const bool coord = game->isCoordinator(); const bool act = game->active();
   size_t n = 0; char tmp[64];
-#define PUT(...) do { int w = snprintf(out + n, n < cap ? cap - n : 0, __VA_ARGS__); if (w > 0) n += size_t(w); } while (0)
+  // Once a write is truncated n >= cap (the caller's overflow check) and later writes are skipped,
+  // so out + n never points past the buffer.
+#define PUT(...) do { if (n < cap) { const int w = snprintf(out + n, cap - n, __VA_ARGS__); if (w > 0) n += size_t(w); } } while (0)
   jstr(tmp, sizeof tmp, nameOf(curSlot), 15);
   PUT("{\"t\":\"s\",\"slot\":%u,", curSlot);
   PUT("\"ch\":%u,\"name\":%s,\"mode\":\"%s\",\"coord\":%d,\"busy\":%d,\"scan\":%d,", radio.channel(), tmp, modeName(),
