@@ -14,7 +14,9 @@ All notable changes to SoulBridge. Versions follow [Semantic Versioning](https:/
   prints it on a Bluetooth LE ESC/POS printer (tested with a Munbyn IMP001), also mid-game.
 - **Token maker** on the print page: name, type line, colors, abilities and power/toughness, with a
   blank art box to draw in or art the phone finds on Scryfall (over its own data), printed as a
-  card-shaped token; up to 9 copies in one job.
+  card-shaped token; up to 9 copies in one job. A **Common tokens** list (the 56 most-made tokens,
+  ranked by how many cards create them) fills everything in; their art loads from Scryfall on the
+  phone, with the artist credited on the card.
 - **Claim a free seat mid-game:** a seat left without a device offers **Claim** to a phone that has
   no seat.
 
