@@ -50,11 +50,14 @@ which adds **Board Wi-Fi** settings and the nearby-name check (see the [changelo
 - **Your own network.** Player 1 can rename the board's Wi-Fi and change its password from the
   page. Two boards that start near each other pick different names (`SoulBridge-3F2A`), so phones
   don't mix them up.
-- **Receipt printing (experimental).** Boards built with `xiao_s3_printer` print images (tokens,
-  say) and text on a Bluetooth thermal receipt printer, even mid-game. See
-  [Printing](#printing-experimental).
+- **Token printing (experimental).** Boards built with `xiao_s3_printer` print card-shaped tokens
+  on a Bluetooth thermal receipt printer, even mid-game: pick one of 56 common tokens or make your
+  own (name, type line, colors, abilities, P/T), with a blank art box or Scryfall art, up to 9
+  copies at once. They also print any picture or plain text. See [Printing](#printing-experimental).
+- **Admin page.** `/admin` shows which browser holds each player slot and clears up after phones
+  that slept. **More on this board**, at the bottom of the page, links to it (and to the printer).
 - **Shared Storm, Day/Night and game clock**, turn tracking, light and dark themes.
-- **Small and offline.** The whole UI is one page of about 10 KB gzipped, served by the board.
+- **Small and offline.** The main UI is one page of about 10 KB gzipped, served by the board.
   Your phone keeps using cellular for the internet.
 
 ## Screenshots
@@ -63,8 +66,12 @@ which adds **Board Wi-Fi** settings and the nearby-name check (see the [changelo
 | --- | --- | --- | --- |
 | ![Rooms](docs/screenshots/rooms-dark.png) | ![Game](docs/screenshots/game-dark.png) | ![Player sheet](docs/screenshots/player-dark.png) | ![Commander damage](docs/screenshots/commander-dark.png) |
 
+| Token maker | Printed token | Admin |
+| --- | --- | --- |
+| ![Token maker with a Goblin from Common tokens](docs/screenshots/print-dark.png) | ![Token card preview](docs/screenshots/token-dark.png) | ![Admin page](docs/screenshots/admin-dark.png) |
+
 Light versions are in [docs/screenshots](docs/screenshots). Screenshots and the demo come from the
-desk mock; all names are made up.
+desk mock; all names are made up, and the token uses the blank art box.
 
 ## Supported hardware
 
@@ -73,7 +80,7 @@ desk mock; all names are made up.
 | **Adafruit HUZZAH32 – ESP32 Feather** (ESP32, 4 MB flash, CP2104 USB-serial) | Tested with a Soul Dial | `soulbridge-v*-huzzah32.bin` |
 | **Seeed Studio XIAO ESP32-C5** (ESP32-C5, 8 MB flash, native USB) | Tested with a Soul Dial | `soulbridge-v*-esp32c5.bin` |
 | **Seeed Studio XIAO ESP32S3 Plus** (ESP32-S3, 16 MB flash, native USB) | Builds, not yet tested on hardware | `soulbridge-v*-xiao_s3_plus.bin` |
-| **Seeed Studio XIAO ESP32S3** (ESP32-S3, 8 MB flash, native USB) | Tested on hardware with phones (no Soul Dial yet) | build `xiao_s3` from source |
+| **Seeed Studio XIAO ESP32S3** (ESP32-S3, 8 MB flash, native USB) | Tested on hardware with phones (no Soul Dial yet) | `soulbridge-v*-xiao_s3.bin`, or `soulbridge-v*-xiao_s3_printer.bin` with [printing](#printing-experimental) |
 
 Boards with an external antenna connector (both XIAOs) need the antenna fitted before you power
 them, or the range is poor. Other ESP32, ESP32-S3 and ESP32-C5 boards should work with a matching
@@ -118,10 +125,11 @@ and can **Take over** Player 1. A phone keeps its slot across sleep and reload, 
 (`soulbridge.local` and `192.168.4.1` alike) share it. While the page is reconnecting it shows
 "Connecting…".
 
-**Admin page:** `http://soulbridge.local/admin` (or `192.168.4.1/admin`, or **More on this board** at the bottom of the page) shows which browser holds
-each player slot and which are connected. **Disconnect all browsers** clears connections a slept
-phone left behind (pages reconnect and keep their slots); **Reset players** frees every slot, which
-then goes to phones in the order they reconnect. A slot in a room keeps its seat.
+**Admin page:** `http://soulbridge.local/admin` (or `192.168.4.1/admin`, or **Admin** under
+**More on this board** at the bottom of the page) shows which browser holds each player slot and
+which are connected. **Disconnect all browsers** clears connections a slept phone left behind
+(pages reconnect and keep their slots); **Reset players** frees every slot, which then goes to
+phones in the order they reconnect. A slot in a room keeps its seat.
 
 **Board Wi-Fi** (Player 1, outside a room) changes the network's name and password. Saving
 restarts the network, so every phone drops off and has to join the new one. A phone may keep
@@ -140,10 +148,22 @@ briefly and normally rejoins on its own.
 
 ### Printing (experimental)
 
-Built with the `xiao_s3_printer` env, the board also drives a Bluetooth LE receipt printer that
-takes ESC/POS on service `18F0` (tested with a Munbyn IMP001, 58 mm). Open
-`http://soulbridge.local/print`, or tap **Print** at the top of the page:
+Built with the `xiao_s3_printer` env (or flashed with the `xiao_s3_printer` release image), the
+board also drives a Bluetooth LE receipt printer that takes ESC/POS on service `18F0` (tested with
+a Munbyn IMP001, 58 mm). Open `http://soulbridge.local/print`, tap **Print** at the top of the
+page, or use **More on this board**:
 
+- **Token maker:** fill in the name, type line, colors, abilities and power/toughness, and the
+  page draws a card-shaped token at full width. **Common tokens** lists the 56 most-made tokens
+  (Treasure, Food, Zombie, Goblin, Soldier and so on) and fills everything in for you. For the art,
+  choose:
+  - **Blank box** to draw in by hand after printing, or
+  - **Art from Scryfall**: the phone fetches it from Scryfall over its own cellular data (the
+    board's Wi-Fi has no internet), turns it into dots and credits the artist on the card. Nothing
+    from Scryfall is stored on the board or in this repository. Tall full-art art is shown whole
+    rather than cropped, so that token prints longer.
+
+  Set **Copies** (up to 9) and tap **Print token**.
 - **Image:** pick a picture; your phone turns it into black and white dots and shows a preview.
   Choose full width (48 mm) or half width and the brightness, then **Print image**. A token card
   at full width is about 25 KB and goes to the printer in about a second.
@@ -155,12 +175,17 @@ game with a Soul Dial showed no dropped frames. Wake the printer if it has dozed
 uses about 95 KB of the board's memory, which is why it is a separate build. Anyone on the
 board's Wi-Fi can print.
 
+Token printing uses Magic: The Gathering card text and, optionally, Scryfall art, so the print page
+carries the Fan Content Policy notice: SoulBridge is unofficial Fan Content permitted under the Fan
+Content Policy. Not approved/endorsed by Wizards. Portions of the materials used are property of
+Wizards of the Coast. ©Wizards of the Coast LLC.
+
 ## Wi-Fi password and security
 
 Release images use the default WPA2 password **`paythe1!`**. Anyone who knows it and is in range
 can join the network, play from a free player slot, or take over Player 1, so treat it as a
-convenience, not as security. Anyone on the network can also open the admin page and reset players. There is no internet uplink, and the page is
-plain HTTP on the board's own network.
+convenience, not as security. Anyone on the network can also open the admin page and reset
+players. There is no internet uplink, and the page is plain HTTP on the board's own network.
 
 To use your own password, set it under **Board Wi-Fi** on the page, or build from source with
 `SOULBRIDGE_AP_PASS` set (8-63 printable characters, no quotes or backslashes; it is compiled into

@@ -59,7 +59,9 @@ pip install aiohttp
 python3 tools/mock.py        # then open http://localhost:8787/
 ```
 
-The README screenshots and the demo clip were made from it, at phone size.
+It also serves `/print` and `/admin`, read on each request from the raw strings in
+`src/printer.cpp` and `src/main.cpp`, with fake status and print endpoints that just answer
+`{"ok":true}`. The README screenshots and the demo clip were made from it, at phone size.
 
 ## Library: The Gathering
 

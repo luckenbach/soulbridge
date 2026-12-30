@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """Desk mock of the SoulBridge firmware's HTTP/WebSocket API for UI testing.
 python3 tools/mock.py [port]  -> http://localhost:8787/"""
-import asyncio, json, sys, os, time
+import asyncio, json, sys, os, time, re
 from aiohttp import web
 HERE = os.path.dirname(os.path.abspath(__file__))
 PAGE = os.path.join(HERE, '..', 'web', 'index.html')
+SRC = os.path.join(HERE, '..', 'src')
+def raw(file, name):  # a page kept in a C++ raw string, read on each request so it stays in sync
+    m = re.search(name + r'\[\][^=]*=\s*R"HTML\((.*?)\)HTML"', open(os.path.join(SRC, file), encoding='utf-8').read(), re.S)
+    return web.Response(text=m.group(1), content_type='text/html', headers={'Cache-Control': 'no-store'})
 st = dict(t='s', ch=1, name='Phone', deck='', couple=1, mode='idle', coord=0, busy=0, scan=0, note='', ssid='SoulBridge', ssidBase='SoulBridge', renamed=0,
           rooms=[dict(code='4C1E', seats=4, game=1, ch=1, old=0), dict(code='77F0', seats=2, game=0, ch=6, old=1)])
 clients = []; ctl = [None]
@@ -18,7 +22,7 @@ async def push():
     if 'seat' in out: out['seat'] = [dict(x, ca=x['ca'][:st['seats']], cb=x['cb'][:st['seats']]) for x in st['seat']]
     for c in clients: await c.send_str(json.dumps(out))
 async def roles():
-    for c in clients: await c.send_str(json.dumps(dict(t='role', ctl=c is ctl[0])))
+    for c in clients: await c.send_str(json.dumps(dict(t='role', ctl=c is ctl[0], slot=0 if c is ctl[0] else -1)))
 def room(code, coord):
     st.update(mode='joined', coord=coord, code=code, seats=4, started=0, sel=0 if coord else -1, claiming=-1, recovering=0,
               turnOn=1, turnKnown=1, active=0, canPass=0, turns=0, rej=0, conflict=0, life0=40,
@@ -89,5 +93,20 @@ async def ws(req):
     if ctl[0] is w: ctl[0] = None; await roles()
     return w
 async def page(req): return web.FileResponse(PAGE)
+def admin_status(req):  # shape of buildAdminStatus() in main.cpp
+    on = ctl[0] is not None
+    slots = [dict(slot=0, name=st['name'], claimed=True, online=on, ws=7 if on else 0, room=st['mode']),
+             dict(slot=1, name='Player 2', claimed=True, online=False, ws=0, room='idle'),
+             dict(slot=2, name='Player 3', claimed=False, online=False, ws=0, room='idle'),
+             dict(slot=3, name='Player 4', claimed=False, online=False, ws=0, room='idle')]
+    br = [dict(ws=7 + i, ip='192.168.4.%d' % (2 + i), slot=0 if c is ctl[0] else -1, stalled=False) for i, c in enumerate(clients)]
+    return web.json_response(dict(uptime=int(time.time() - BOOT), heap=148 * 1024, stations=max(1, len(clients)), sockets=len(clients), slots=slots, browsers=br))
+BOOT = time.time() - 47 * 60
+PRINT = dict(state='idle', msg='', printer='66:32:a1:a0:49:8e', printed=3, lastMs=890, queued=0)
+async def ok(req): await req.read(); return web.json_response(dict(ok=True))
 app = web.Application(); app.router.add_get('/', page); app.router.add_get('/ws', ws)
+app.router.add_get('/admin', lambda r: raw('main.cpp', 'AdminPage')); app.router.add_get('/admin/status', admin_status)
+app.router.add_post('/admin/kick', ok); app.router.add_post('/admin/reset', ok)
+app.router.add_get('/print', lambda r: raw('printer.cpp', 'Page')); app.router.add_get('/print/status', lambda r: web.json_response(PRINT))
+for u in ('/print/image', '/print/text', '/print/forget'): app.router.add_post(u, ok)
 web.run_app(app, host='127.0.0.1', port=int(sys.argv[1]) if len(sys.argv) > 1 else 8787)
